@@ -1,4 +1,96 @@
-# StudioManagement — Yazılım Mimarisi
+# Armanio Dans Akademisi — API
+
+**Armanio**, bir dans kursunun salonlarını, eğitmenlerini, dans stillerini, ders programını,
+üyelerini, aidatlarını ve tahsilat raporlarını yöneten .NET 10 Web API'dir. İnternet Programcılığı I ve
+Yazılım Mimarisi derslerinin ortak projesidir. React arayüzü ayrı depodadır (`studio-management-ui`).
+Veriler Supabase PostgreSQL'de tutulur; React veritabanına doğrudan değil, yalnızca bu API üzerinden erişir.
+
+**Başlangıç reposu:** [goncakoprulu/studio-management-api](https://github.com/goncakoprulu/studio-management-api).
+Aşağıdaki "Hazır gelen" kısımlar oradan geldi; "Eklenen / değiştirilen" kısımlar benim katkımdır.
+Kodda eklenen metotlar ve dosyalar `[Armanio]` yorumuyla işaretlidir.
+
+## Katkılarım
+
+### Hazır gelen (başlangıç projesi)
+- Controller → Service → Repository katmanları, Memory ve Postgres repository'leri, Swagger, CORS, public demo sınırı
+- Üye listeleme / ekleme / düzenleme, ders türü kaydı, aylık aidat tanımı ve dönem ödemesi, eğitmen ücreti
+- Oturum listeleme / ekleme / düzenleme, `01_schema.sql`, `02_seed.sql`
+
+### Eklenen / değiştirilen
+| Yönerge maddesi | Ne eklendi | Dosyalar |
+|---|---|---|
+| 1. Üyeler CRUD | `DELETE /api/members/deleteMember/{id}` — kimlikle siler; aynı adlı diğer üye kalır. Üyenin ders kayıtları, oturum katılımları ve aidatları tek transaction'da silinir; ödenmiş aidatlar adsız olarak `archived_payments` tablosuna geçer, geçmiş tahsilat raporu azalmaz | `MembersController`, `MemberService.Delete`, `IStudioRepository.DeleteMember` |
+| 2. Salon / Eğitmen / Ders türü CRUD | Her biri için `create…`, `update…`, `delete…`, `get…ById`. Oturumu olan salon, eğitmen veya ders türü **409 Conflict** ile korunur ("önce oturumları başka salona taşıyın") | `RoomsController`, `RoomService.Delete`, `TrainerService`, `LessonTypeService` |
+| 3. Ders programı ve ders kayıtları | `deleteSession`, haftalık takvim (`getWeeklySessions`), üye–oturum kaydı: `getMemberSessions`, `createMemberSession`, `deleteMemberSession` (yalnızca bağlantı silinir). Her ders 1 saat sürer: aynı salon, eğitmen veya üye süresi kesişen iki derste olamaz (409). Üyenin yaklaşan dersi olan tür kaldırılamaz; "geldi" işaretli ders ileri taşınamaz (409) | `SessionService`, `MemberLessonService`, `Models/SessionBooking.cs` |
+| 4. Aidatlar | `DuesController`: `getDues` (dönem / üye / durum filtresi), `createDue`, `updateDue` (ödendi ↔ bekliyor), `deleteDue`. `getMembersWithoutDue?period=` o ay kaydı olmayan üyeleri verir. Ödeme günü (`paidAt`) tutulur | `DuesController`, `MembershipFeeService` |
+| 5. Raporlar | `GET /api/reports/getCollectionReport?type=weekly|monthly&date=` — tahsil edilen ve bekleyen ayrı. Toplamlar PostgreSQL'de `SUM … FILTER` ile tek sorguda hesaplanır, `paid_at` indeksi kullanılır | `ReportsController`, `ReportService`, `PostgresStudioRepository.GetCollectionTotals` |
+| 6. Doğrulama | Boş / yalnızca boşluk ad, geçersiz dönem, negatif tutar, gelecek ödeme günü API'de 400 ile reddedilir; çakışmalar 409 | `Services/InputRules.cs`, `ConflictException.cs`, `ApiExceptionFilter.cs` |
+| Performans | Oturum listesinde ders/salon/eğitmen adları her satır için ayrı sorgulanmaz; listeler bir kez okunur | `SessionService.ToDtos` |
+| Hafta kopyalama | `POST /api/sessions/copyWeek` gövde `{"from":"2026-12-14","to":"2026-12-21","includeMembers":true}` — `from` haftasının dersleri `to` haftasının aynı gün ve saatine eklenir. Başlama saati geçmiş, zaten programda olan veya salonu / eğitmeni dolu dersler atlanır ve nedeniyle döner. Katılımcılar yoklaması boş olarak eklenir; ders türünden çıkmış veya o saatte dersi olan üye eklenmez. Yeni SQL gerekmez | `SessionService.CopyWeek`, `IStudioRepository.AddSessionsWithBookings` |
+| Performans | Oturumlar adlarıyla tek `JOIN` sorgusunda, salon / eğitmen / ders türü listeleri ve özet sayıları veritabanına tek gidişte okunur; bağlantılar açık tutulur | `GetSessionDetails`, `GetCatalog`, `GetSummaryCounts`, `Program.cs` |
+| Performans | Üyenin oturumları ve oturum taşırken çakışma kontrolü, kayıt başına değil toplu sorguyla okunur | `GetSessionsForMember`, `SessionService.ValidateBookings` |
+| Eşzamanlı istek | Yazma istekleri sırayla işlenir; aynı anda gelen iki istek mükerrer salon, aidat veya çakışan oturum açamaz (tek API süreci için) | `Controllers/SingleWriteFilter.cs` |
+| Gecikmiş aidat | `GET /api/insights/getOverdueDues` — dönemi bu aydan önce olup ödenmemiş aidatlar, kaç ay geciktiği ve toplamı | `InsightsController`, `InsightService` |
+| Eğitmen hakedişi | `GET /api/insights/getTrainerPayouts?period=2026-12` — yalnızca bitmiş dersler; her ders 1 saat ve o gün geçerli ücretle (`trainer_fees`) sayılır. Bitmemişler `plannedCount` | `InsightService.GetTrainerPayouts` |
+| Doluluk / popülerlik | `GET /api/insights/getOccupancy?period=2026-12` — salon başına oturum payı, dans stili başına katılımcı, derse gelme oranı | `InsightService.GetOccupancy`, `IStudioRepository.GetBookingsBetween` |
+| Yoklama | `GET /api/insights/getAttendance/{sessionId}`, `PUT …/updateAttendance/{sessionId}/{memberId}` gövde `{"attended":true\|false\|null}`. Başlamamış derse "geldi" yazılamaz (400) | `SessionBooking.Attended`, `database/04_attendance.sql` |
+| İletişim bilgisi | Üyede isteğe bağlı `phone` ve `email`. Gönderilmezse korunur, boş metin siler; biçimi yanlışsa 400 | `MemberService`, `InputRules`, `database/06_contacts_capacity.sql` |
+| Salon kontenjanı | `capacity` (boş = sınırsız, güncellemede 0 sınırı kaldırır). Dolu derse üye eklenemez, küçük salona taşıma ve kayıtlı sayının altına indirme 409; hafta kopyalamada sığmayanlar atlanır | `RoomService`, `MemberLessonService`, `SessionService` |
+| Veri | Örnek veri dans kursuna çevrildi (Sala Aurora, Lirica, Ritmo, Notturna; Klasik Bale, Salsa, Tango…) | `MockStudioRepository`, `database/03_armanio.sql` |
+
+**Örnek yanıt kuralı (rapor):** biri ödenmiş, biri bekleyen iki 1.000 TL aidat varsa
+`collected = 1000`, `pending = 1000` döner. Tahsilat, ödeme günü (`paidAt`) rapor aralığına düşen
+ödenmiş aidatlardır; bekleyen, rapor gününün ait olduğu aya ait ödenmemiş aidatlardır (ay sonuna
+denk gelen haftada iki ayın bekleyenleri toplanmaz). Tahsilat oranı aynı ayın aidatlarıyla hesaplanır:
+`periodPaid / (periodPaid + pending)`.
+
+### Supabase kurulumu (Armanio)
+1. Yeni projede: SQL Editor → `database/01_schema.sql` → `02_seed.sql` → **`03_armanio.sql`** → **`04_attendance.sql`**
+   (yoklama sütunu) → **`05_history.sql`** (ücret geçmişi ve arşivlenmiş ödemeler) → **`06_contacts_capacity.sql`**
+   (üye telefon / e-posta, salon kontenjanı). Biri eksikse API başlamaz ve nedenini yazar.
+2. Başlangıç şeması zaten kuruluysa **`database/03_armanio.sql`**, ardından **`database/04_attendance.sql`** **`database/05_history.sql`** ve **`database/06_contacts_capacity.sql`** dosyalarını bir kez çalıştırın
+   (`postgres` rolüyle). Dosya tekrar çalıştırılabilir: `paid_at` sütunu, `session_bookings` tablosu,
+   RLS politikası, `studio_backend` için ekleme/silme yetkileri ve dans kursu örnek verisi gelir.
+3. Bağlantıyı user-secrets ile verin ve API'yi `dotnet run --launch-profile supabase` ile başlatın (aşağıdaki
+   "Supabase PostgreSQL" bölümü). Eksik SQL dosyası, yanlış parola veya
+   ulaşılamayan sunucu varsa API başlarken nedenini yazar. `http` profili ise geçici bellek verisiyle çalışır;
+   kayıtlar yeniden başlatınca silinir.
+
+### Yeni endpoint'ler
+| Metot ve yol | Gövde örneği | Başarılı / hata |
+|---|---|---|
+| POST `/api/rooms/createRoom`, PUT `/api/rooms/updateRoom/{id}` | `{"name":"Sala Aurora"}` | 201 / 200; aynı ad 400 |
+| DELETE `/api/rooms/deleteRoom/{id}` | — | 204; oturum varsa 409 |
+| POST `/api/trainers/createTrainer`, PUT `/api/trainers/updateTrainer/{id}` | `{"name":"Selin Aras","hourlyFee":750}` | 201 / 200 |
+| DELETE `/api/trainers/deleteTrainer/{id}` | — | 204; oturumu varsa 409 |
+| POST `/api/lesson-types/createLessonType`, PUT `…/updateLessonType/{id}`, DELETE `…/deleteLessonType/{id}` | `{"name":"Salsa"}` | 201 / 200 / 204; kullanılıyorsa 409 |
+| DELETE `/api/sessions/deleteSession/{id}` | — | 204 |
+| POST `/api/sessions/copyWeek` | `{"from":"2026-12-14","to":"2026-12-21","includeMembers":true}` | 200 `{createdCount,memberCount,skippedMemberCount,skipped}`; aynı veya boş kaynak hafta 400 |
+| GET `/api/sessions/getWeeklySessions?date=2026-12-21` | — | 200 `{from,to,sessions}` |
+| DELETE `/api/members/deleteMember/{id}` | — | 204 |
+| GET / POST `/api/members/getMemberSessions/{id}`, `createMemberSession/{id}` | `{"sessionId":3}` | 200 / 201; zaten kayıtlıysa 409 |
+| DELETE `/api/members/deleteMemberSession/{id}/{sessionId}` | — | 204 |
+| GET `/api/dues/getDues?period=2026-12&status=pending` | — | 200 |
+| POST `/api/dues/createMissingDues` | `{"period":"2026-12"}` | 200; aidatı girilmemiş üyelere aylık tutarlarıyla bekleyen kayıt açar |
+| POST `/api/dues/createDue` | `{"memberId":1,"period":"2026-12","amount":1000,"isPaid":false}` | 201; aynı dönem 409 |
+| PUT `/api/dues/updateDue/{memberId}/{period}` | `{"amount":1000,"isPaid":true}` | 200 |
+| DELETE `/api/dues/deleteDue/{memberId}/{period}` (ve `/api/members/deleteMemberDue/…`) | — | 204 |
+| GET `/api/reports/getCollectionReport?type=weekly&date=2026-12-21` | — | 200 |
+| GET `/api/dues/getMembersWithoutDue?period=2026-12` | — | 200 |
+| GET `/api/insights/getOverdueDues` | — | 200 |
+| GET `/api/insights/getTrainerPayouts?period=2026-12` | — | 200; geçersiz dönem 400 |
+| GET `/api/insights/getOccupancy?period=2026-12` | — | 200; geçersiz dönem 400 |
+| GET `/api/insights/getAttendance/{sessionId}` | — | 200; oturum yoksa 404 |
+| PUT `/api/insights/updateAttendance/{sessionId}/{memberId}` | `{"attended":true}` | 200; başlamamış derse "geldi" 400; kayıt yoksa 404 |
+
+**Sunumda gösterilecek koruma:** Swagger'da `DELETE /api/rooms/deleteRoom/1` → 409 ve
+"Bu salonda N oturum planlı…" mesajı. Kodda: `Services/RoomService.cs` → `Delete`.
+
+---
+
+# Başlangıç projesinin belgeleri
+
+## StudioManagement — Yazılım Mimarisi
 
 İzmir Tınaztepe Üniversitesi için hazır, controller tabanlı .NET 10 Web API.
 Öğrenci backend yazmadan projeyi çalıştırır, bir isteği katmanlar boyunca izler
@@ -32,7 +124,7 @@ Swagger'da `GET /api/dashboard/getDashboardSummary` → **Try it out** → **Exe
 **Response body** alanını okuyun:
 
 ```json
-{"rooms":3,"members":12,"trainers":4}
+{"rooms":4,"members":12,"trainers":5}
 ```
 
 1. `Controllers/DashboardController.cs` → `GetSummary()`: HTTP isteğini alır,
@@ -109,7 +201,7 @@ Tablodaki JSON yanıt örneğidir; listeler kısaltılmıştır. `{id}` sayıdı
 
 | UI ekranı | HTTP metodu / route | Service metodu | Örnek yanıt JSON |
 |---|---|---|---|
-| HomePage kartları | GET `/api/dashboard/getDashboardSummary` | DashboardService.GetSummary | `{"rooms":3,"members":12,"trainers":4}` |
+| HomePage kartları | GET `/api/dashboard/getDashboardSummary` | DashboardService.GetSummary | `{"rooms":4,"members":12,"trainers":5}` |
 | ScheduleTable | GET `/api/sessions/getTodaySessions` | SessionService.GetToday | `[{"id":1,"time":"17.00","lesson":"Reformer","room":"Salon 1","trainer":"Ece"}]` |
 | Salonlar / oturum seçimi | GET `/api/rooms/getRooms` | RoomService.GetRooms | `[{"id":1,"name":"Salon 1"}]` |
 | Eğitmenler / oturum seçimi | GET `/api/trainers/getTrainers` | TrainerService.GetTrainers | `[{"id":1,"name":"Ece"}]` |
@@ -166,17 +258,17 @@ const sessions = await sessionsResponse.json(); // id, time, lesson, room, train
 ```
 
 React Oda kartı doğrudan **`summary.rooms`** okur:
-`<div>Oda: {summary.rooms}</div>`. Başlangıçta `3` görünür. Tablo satırları
+`<div>Oda: {summary.rooms}</div>`. Başlangıçta `4` görünür. Tablo satırları
 `session.id`, `session.time`, `session.lesson`, `session.room`, `session.trainer`
 alanlarını kullanır; `roomCount` veya `trainerName` gibi alanlar yoktur.
 
 `Toolbar` içindeki `studio.name` yerel kalır. Sidebar, DashboardLayout,
-AppFooter ve henüz tanımlanmamış Raporlar için endpoint yoktur.
+AppFooter için endpoint yoktur.
 
 ## Örnek veri ve kalıcılık
 
-Veriyi `Repositories/MockStudioRepository.cs` içinde değiştirin. Üç salon,
-dört eğitmen, on iki kurgusal üye, üç ders türü, ders kayıtları ve ödenmiş /
+Veriyi `Repositories/MockStudioRepository.cs` içinde değiştirin. Dört salon,
+beş eğitmen, on iki kurgusal üye, altı ders türü, ders kayıtları ve ödenmiş /
 ödenmemiş aidat örnekleri hazırdır. Oturumlar ilk veri oluşturulurken bugün,
 dün ve yarına göre yerleştirilir. Uygulama günlerce açık kalırsa bu oturumların
 tarihleri ilerlemez; yeni gün örneklerini almak için yeniden başlatın.
@@ -193,13 +285,21 @@ C# modellerinden türetilmiştir; daha önce var olan bir Supabase şeması vars
 
 | Model | `studio` tablosu ve sütunları |
 |---|---|
-| Room | `rooms(id, name)` |
+| Room | `rooms(id, name, capacity)` |
 | Trainer | `trainers(id, name, hourly_fee)` |
 | LessonType | `lesson_types(id, name)` |
 | Session | `sessions(id, session_date, start_time, lesson_type_id, room_id, trainer_id)` |
-| Member | `members(id, name, monthly_fee)` |
+| Member | `members(id, name, monthly_fee, phone, email)` |
 | Enrollment | `enrollments(member_id, lesson_type_id)` |
-| MembershipDue | `membership_dues(member_id, period, amount, is_paid)` |
+| MembershipDue | `membership_dues(member_id, period, amount, is_paid, paid_at)` |
+| SessionBooking | `session_bookings(member_id, session_id, attended)` |
+| Eğitmen ücret geçmişi | `trainer_fees(trainer_id, effective_from, hourly_fee)` |
+| Silinen üyelerin ödemeleri | `archived_payments(id, period, amount, paid_at)` |
+
+İlişkiler: bir oturum bir ders türüne, bir salona ve bir eğitmene bağlıdır. `enrollments` üyeyi ders
+türüne, `session_bookings` üyeyi oturuma bağlar (ikisi de çoktan çoğa). Aidat üyeye, ücret geçmişi
+eğitmene bağlıdır. `archived_payments` üyeye bağlı değildir; üye silinse de tahsilat raporu değişmez.
+Ek sütun ve tablolar `03`–`06` numaralı SQL dosyalarıyla gelir.
 
 DTO'daki `lesson`, `room`, `trainer` ilgili kimliklerden okunur; `currency`
 servisin `TRY` değeridir, `isRecorded` dönem kaydının varlığından hesaplanır.
@@ -311,7 +411,7 @@ curl https://<servis-adiniz>.onrender.com/api/dashboard/getDashboardSummary
 curl https://<servis-adiniz>.onrender.com/api/sessions/getTodaySessions
 ```
 
-İlk yanıt `{"rooms":3,"members":12,"trainers":4}` olmalı; ikinci yanıtta
+İlk yanıt `{"rooms":4,"members":12,"trainers":5}` olmalı; ikinci yanıtta
 `id,time,lesson,room,trainer` alanları görülmeli. `/api/members/getMembers` ise 404 dönmeli.
 Bu teslim sırasında Render deploy veya canlı Supabase değişikliği yapılmadı.
 
@@ -335,8 +435,11 @@ kapalıdır. Yerel Swagger için en baştaki `dotnet run` komutunu kullanın.
   `yyyy-MM-dd`, dönem `yyyy-MM` olmalıdır. Para JSON sayısıdır: `725.50`;
   negatif değer, eksik alan, iki basamaktan fazla kuruş ve geçersiz seçim reddedilir.
 - URL'deki bulunamayan kayıt 404; yazma gövdesindeki geçersiz seçim 400 döner.
-- Oturum süresi, kapasite ve çakışma kuralları bu ders örneğinde modellenmedi.
+- Aynı salon veya eğitmenin dersleri arasında en az 1 saat olmalıdır (409). Süre sabit 1 saattir; salon kapasitesi modellenmedi.
 
+**Armanio'nun güncel testi:** `dotnet build`, ardından `node scripts/verify-api.mjs`.
+
+Aşağıdaki PowerShell betikleri başlangıç sürümünün belgeleridir; Armanio verisiyle geçmezler.
 Windows'ta API'yi temiz başlangıç verisiyle çalıştırdıktan sonra ikinci terminalde:
 
 ```powershell
@@ -359,7 +462,8 @@ Test PostgreSQL'i yalnızca `127.0.0.1:55439` üzerinde geçici/parolasız açar
 bu test ayarı canlı kurulum için kullanılmaz. Test API portu `5053`.
 Windows derlemesi, Memory/Postgres HTTP testleri, kalıcılık ve Linux Docker
 public kontrolleri çalıştırıldı. macOS ve canlı Render/Supabase doğrulanmadı.
-Sonuçlar: [TEST-RESULTS.md](TEST-RESULTS.md).
+Bu sonuçlar ve `scripts/verify-*.ps1` başlangıç sürümüne aittir ve Armanio verisiyle çalışmaz. Güncel test:
+`dotnet build` ardından `node scripts/verify-api.mjs` (Mac ve Windows; geçici bellek verisiyle çalışır, Supabase'e bağlanmaz).
 
 Kurulum referansları: [Render Web Services](https://render.com/docs/web-services),
 [Supabase bağlantıları](https://supabase.com/docs/guides/database/connecting-to-postgres),
