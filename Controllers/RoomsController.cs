@@ -38,6 +38,7 @@ public class RoomsController(RoomService service) : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public ActionResult<RoomDto> Update(int id, RoomRequest request) => Ok(service.Update(id, request));
 
     // Salonda oturum varsa servis 409 Conflict döndürür ve oturumları taşımayı söyler.
