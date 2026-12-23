@@ -10,6 +10,8 @@ namespace StudioManagement.Controllers;
 public class DashboardController(DashboardService service) : ControllerBase
 {
     [HttpGet("getDashboardSummary")]
+    [EndpointSummary("Salon, üye ve eğitmen sayılarını getirir")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<DashboardSummaryDto> GetSummary()
     {
         return Ok(service.GetSummary());
