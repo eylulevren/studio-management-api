@@ -117,6 +117,14 @@ dotnet run --launch-profile supabase   # Supabase (kalıcı veri; önce aşağı
 dotnet run --launch-profile http       # bellekte örnek veri; kapatınca sıfırlanır
 ```
 
+Arayüz ayrı depodadır ([studio-management-ui](https://github.com/eylulevren/studio-management-ui), başlangıç:
+[goncakoprulu/studio-management-starter](https://github.com/goncakoprulu/studio-management-starter)). API açıkken o klasörde:
+
+```sh
+npm ci
+npm run dev   # http://localhost:5173
+```
+
 API: <http://localhost:5050>, Swagger: <http://localhost:5050/swagger>.
 
 ## Veritabanı
