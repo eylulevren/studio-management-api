@@ -33,14 +33,15 @@ public static class InputRules
             or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
         || c is '\u115F' or '\u1160' or '\u3164' or '\uFFA0' or '\u2800';
 
-    // [Armanio] Telefon: rakam, boşluk, parantez, tire ve başta + olabilir; 10-15 rakam içermelidir.
+    // [Armanio] Telefon: rakam, boşluk, parantez, tire ve başta + olabilir;
+    // yurt içi 10-11 rakam, + ile başlayan uluslararası numara 10-13 rakam içermelidir.
     public static string? Phone(string? value)
     {
         var trimmed = (value ?? "").Trim();
         if (trimmed.Length == 0) return null;
         var digits = trimmed.Count(char.IsAsciiDigit);
-        if (trimmed.Length > 25 || digits < 10 || digits > 15 || !Regex.IsMatch(trimmed, @"^\+?[0-9 ()-]+$"))
-            throw new ValidationException("Telefon 10-15 rakam olmalıdır; örnek: 0532 000 00 00.");
+        if (trimmed.Length > 25 || digits < 10 || digits > (trimmed.StartsWith('+') ? 13 : 11) || !Regex.IsMatch(trimmed, @"^\+?[0-9 ()-]+$"))
+            throw new ValidationException("Telefon 10-11 rakam olmalıdır; örnek: 0532 000 00 00.");
         return trimmed;
     }
 
