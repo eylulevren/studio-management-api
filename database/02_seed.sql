@@ -1,4 +1,5 @@
 -- İlk ekranda görülebilecek ders, salon, eğitmen ve üye örneklerini ekler.
+-- [Armanio] Sonra 03_armanio.sql çalıştırılınca örnekler dans kursu verisine çevrilir.
 -- Yalnızca sentetik örnek veri. SQL Editor'da yönetici olarak, 01_schema.sql sonrası çalıştırın.
 -- Tekrar çalıştırmak mevcut kayıtları güncellemez/silmez ve tarihlerini kaydırmaz.
 BEGIN;
@@ -15,9 +16,11 @@ INSERT INTO studio.sessions (id, session_date, start_time, lesson_type_id, room_
     (2, (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul')::date, '18:00', 2, 2, 2),
     (3, (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul')::date + 1, '10:00', 3, 3, 3),
     (4, (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul')::date - 1, '16:00', 1, 1, 4) ON CONFLICT DO NOTHING;
-INSERT INTO studio.membership_dues (member_id, period, amount, is_paid) VALUES
-    (1, to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM'), 1800, true),
-    (2, to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM'), 1800, false) ON CONFLICT DO NOTHING;
+-- Yalnızca hiç aidat yokken eklenir: 03_armanio.sql sonrasında ödenmiş aidat ödeme günü ister, yeniden çalıştırma hata vermesin.
+INSERT INTO studio.membership_dues (member_id, period, amount, is_paid)
+SELECT v.member_id, to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul', 'YYYY-MM'), 1800, v.is_paid
+FROM (VALUES (1, true), (2, false)) AS v(member_id, is_paid)
+WHERE to_regclass('studio.session_bookings') IS NULL AND NOT EXISTS (SELECT 1 FROM studio.membership_dues);
 
 -- Açık kimliklerle seed sonrası yeni kayıtların kimlikleri çakışmaz; tekrar çalıştırma sequence'i geriye almaz.
 SELECT setval('studio.rooms_id_seq', greatest((SELECT max(id) FROM studio.rooms), (SELECT last_value FROM studio.rooms_id_seq)));
