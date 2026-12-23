@@ -38,7 +38,7 @@ const session = (date, time, lessonTypeId = 1, roomId = 1, trainerId = 1) => ({ 
 async function contactsAndCapacity() {
   const who = await expect('iletişimli üye', 201, 'POST', 'members/createMember', { name: 'İletişim Üye', phone: ' 0532 000 00 00 ', email: 'a@ornek.com' });
   equal('telefon kırpılır', who.phone, '0532 000 00 00');
-  for (const phone of ['123', 'abcdefghij', '0'.repeat(20)])
+  for (const phone of ['123', 'abcdefghij', '0'.repeat(20), '0532 000 00 00 99'])
     await expect('geçersiz telefon', 400, 'PUT', `members/updateMember/${who.id}`, { name: who.name, phone });
   await expect('geçersiz e-posta', 400, 'PUT', `members/updateMember/${who.id}`, { name: who.name, email: 'yanlis' });
   equal('gönderilmeyen alan korunur', (await send('PUT', `members/updateMember/${who.id}`, { name: who.name })).data.email, 'a@ornek.com');
