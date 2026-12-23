@@ -4,24 +4,67 @@ using StudioManagement.Services;
 
 namespace StudioManagement.Controllers;
 
-// Eğitmen seçim listesi ve saatlik ücret isteklerini karşılar.
+// Eğitmen listesi ve saatlik ücret isteklerini karşılar. [Armanio] ekleme, düzenleme ve silme eklendi.
 [ApiController]
 [Route("api/trainers")]
 public class TrainersController(TrainerService service) : ControllerBase
 {
     [HttpGet("getTrainers")]
-    public ActionResult<IReadOnlyList<LookupDto>> GetTrainers()
+    [EndpointSummary("Eğitmenleri listeler")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<IReadOnlyList<TrainerDto>> GetTrainers()
     {
         return Ok(service.GetTrainers());
     }
 
+    [HttpGet("getTrainerById/{id:int}")]
+    [EndpointSummary("Tek eğitmeni getirir")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<TrainerDto> GetById(int id) => Ok(service.GetById(id));
+
+    [HttpPost("createTrainer")]
+    [EndpointSummary("Yeni eğitmen ekler")]
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult<TrainerDto> Create(TrainerRequest request)
+    {
+        var trainer = service.Create(request);
+        return CreatedAtAction(nameof(GetById), new { id = trainer.Id }, trainer);
+    }
+
+    [HttpPut("updateTrainer/{id:int}")]
+    [EndpointSummary("Eğitmenin bilgilerini değiştirir")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<TrainerDto> Update(int id, TrainerRequest request) => Ok(service.Update(id, request));
+
+    [HttpDelete("deleteTrainer/{id:int}")]
+    [EndpointSummary("Eğitmeni siler; oturumu varsa 409 döner")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public IActionResult Delete(int id)
+    {
+        service.Delete(id);
+        return NoContent();
+    }
+
     [HttpGet("getTrainerFee/{id:int}")]
+    [EndpointSummary("Eğitmenin saatlik ücretini getirir")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult<TrainerFeeDto> GetFee(int id)
     {
         return Ok(service.GetTrainerFee(id));
     }
 
     [HttpPut("updateTrainerFee/{id:int}")]
+    [EndpointSummary("Eğitmenin saatlik ücretini değiştirir")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult<TrainerFeeDto> UpdateFee(int id, TrainerFeeRequest request)
     {
         return Ok(service.UpdateTrainerFee(id, request));

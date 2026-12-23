@@ -26,7 +26,13 @@ if (port is not null)
     builder.WebHost.UseUrls($"http://0.0.0.0:{portNumber}");
 }
 
-builder.Services.AddControllers(options => options.Filters.Add<ApiExceptionFilter>())
+builder.Services.AddControllers(options =>
+    {
+        options.Filters.Add<ApiExceptionFilter>();
+        // Veritabanına ulaşılamazsa her uç nokta 503 dönebilir; Swagger'da da görünür.
+        options.Filters.Add(new ProducesResponseTypeAttribute(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable));
+        options.Filters.Add<SingleWriteFilter>(); // [Armanio] yazma istekleri sırayla işlenir
+    })
     .ConfigureApiBehaviorOptions(options =>
     {
         options.InvalidModelStateResponseFactory = context =>
@@ -62,6 +68,9 @@ else
             IncludeErrorDetail = false,
             LogParameters = false
         };
+        // [Armanio] Uzak sunucuya yeni bağlantı açmak saniyeler sürebilir; açık bağlantılar canlı tutulur.
+        if (!settings.ContainsKey("Keepalive")) settings.KeepAlive = 60;
+        if (!settings.ContainsKey("Minimum Pool Size")) settings.MinPoolSize = 4;
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(settings.ConnectionString));
         builder.Services.AddSingleton<IStudioRepository, PostgresStudioRepository>();
     }
@@ -78,10 +87,12 @@ builder.Services.AddScoped<TrainerService>();
 builder.Services.AddScoped<MemberService>();
 builder.Services.AddScoped<MemberLessonService>();
 builder.Services.AddScoped<MembershipFeeService>();
+builder.Services.AddScoped<ReportService>(); // [Armanio]
+builder.Services.AddScoped<InsightService>(); // [Armanio]
 
 var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddPolicy("React", policy =>
-    policy.WithOrigins(origins).WithMethods("GET", "POST", "PUT").WithHeaders("Content-Type")));
+    policy.WithOrigins(origins).WithMethods("GET", "POST", "PUT", "DELETE").WithHeaders("Content-Type")));
 
 var app = builder.Build();
 if (provider == "Postgres")
@@ -94,7 +105,19 @@ if (provider == "Postgres")
     }
     catch (Exception error) when (error is NpgsqlException or ArgumentException or TimeoutException)
     {
-        throw new InvalidOperationException("PostgreSQL bağlantısı/şeması doğrulanamadı. Bağlantıyı, backend rolü yetkilerini ve database/01_schema.sql kurulumunu kontrol edin. Bellek moduna geçilmedi.");
+        // [Armanio] Neden, hata koduna göre açıklanır; bağlantı dizesi veya parola yazdırılmaz.
+        var reason = error switch
+        {
+            PostgresException { SqlState: "28P01" or "28000" } => "Kullanıcı adı veya parola reddedildi. studio_backend parolasını ve user-secrets değerini kontrol edin.",
+            PostgresException { SqlState: "3F000" } => "studio şeması yok. database/01_schema.sql ve sonrasını sırayla çalıştırın.",
+            PostgresException { SqlState: "42P01" or "42703" } missing => $"Tablo veya sütun eksik ({missing.MessageText}). database/ klasöründeki SQL dosyalarını 01'den 06'ya sırayla çalıştırın.",
+            PostgresException { SqlState: "42501" } => "studio_backend rolünün yetkisi eksik. database/03_armanio.sql, 04_attendance.sql, 05_history.sql ve 06_contacts_capacity.sql dosyalarını çalıştırın.",
+            PostgresException postgres => $"Sunucu isteği reddetti (kod {postgres.SqlState}). Host, kullanıcı adı ve proje durumunu kontrol edin.",
+            { InnerException: System.Net.Sockets.SocketException } => "Sunucuya ulaşılamadı. Host/port bilgisini, interneti ve Supabase projesinin duraklatılmadığını kontrol edin.",
+            { InnerException: System.Security.Authentication.AuthenticationException } => "SSL sertifikası doğrulanamadı. Supabase CA sertifikasını indirip bağlantıya Root Certificate=<yol> ekleyin.",
+            _ => $"Bağlantı kurulamadı ({(error.InnerException ?? error).GetType().Name}). Bağlantı ayarını kontrol edin."
+        };
+        throw new InvalidOperationException($"PostgreSQL bağlantısı/şeması doğrulanamadı. {reason} Bellek moduna geçilmedi.");
     }
 }
 if (publicDemo)

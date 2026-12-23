@@ -4,4 +4,6 @@ namespace StudioManagement.Models;
 public record Member(
     int Id,
     string Name,
-    decimal MonthlyFee);
+    decimal MonthlyFee,
+    string? Phone = null,   // [Armanio] isteğe bağlı iletişim bilgileri
+    string? Email = null);

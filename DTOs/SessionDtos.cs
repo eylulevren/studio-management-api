@@ -37,3 +37,29 @@ public class SessionRequest
     [Range(1, int.MaxValue, ErrorMessage = "Geçerli bir eğitmen kimliği girin.")]
     public int TrainerId { get; set; }
 }
+
+// [Armanio] Haftalık takvim yanıtı: haftanın Pazartesi ve Pazar günü ile o haftanın oturumları.
+public record WeeklySessionsDto(
+    DateOnly From,
+    DateOnly To,
+    IReadOnlyList<SessionDto> Sessions);
+
+// [Armanio] Haftayı kopyalama: from haftasındaki oturumlar to haftasının aynı gün ve saatine eklenir.
+public class CopyWeekRequest
+{
+    [Required(ErrorMessage = "Kaynak hafta zorunludur (yyyy-MM-dd).")]
+    public DateOnly? From { get; set; }
+
+    [Required(ErrorMessage = "Hedef hafta zorunludur (yyyy-MM-dd).")]
+    public DateOnly? To { get; set; }
+
+    public bool IncludeMembers { get; set; }
+}
+
+public record SkippedSessionDto(DateOnly Date, string Time, string Lesson, string Room, string Reason);
+
+public record CopyWeekDto(
+    int CreatedCount,
+    int MemberCount,
+    int SkippedMemberCount,
+    IReadOnlyList<SkippedSessionDto> Skipped);
