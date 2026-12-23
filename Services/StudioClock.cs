@@ -5,5 +5,7 @@ public class StudioClock
 {
     private readonly TimeZoneInfo timeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul");
 
-    public DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, timeZone));
+    // [Armanio] Dersin başlayıp başlamadığı saatle birlikte karşılaştırılır.
+    public DateTime Now => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, timeZone);
+    public DateOnly Today => DateOnly.FromDateTime(Now);
 }

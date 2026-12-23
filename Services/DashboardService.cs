@@ -8,12 +8,8 @@ public class DashboardService(IStudioRepository repository)
 {
     public DashboardSummaryDto GetSummary()
     {
-        var rooms = repository.GetRooms().Count;
-        var members = repository.GetMembers().Count;
-        var trainers = repository.GetTrainers().Count;
-        return new DashboardSummaryDto(
-            rooms,
-            members,
-            trainers);
+        // [Armanio] Listeler indirilmez; üç sayı tek sorguda sayılır.
+        var counts = repository.GetSummaryCounts();
+        return new DashboardSummaryDto(counts.Rooms, counts.Members, counts.Trainers);
     }
 }
