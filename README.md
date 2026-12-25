@@ -29,6 +29,8 @@ Kodda eklenen metotlar ve dosyalar `[Armanio]` yorumuyla işaretlidir.
 | Hafta kopyalama | `POST /api/sessions/copyWeek` gövde `{"from":"2026-12-14","to":"2026-12-21","includeMembers":true}` — `from` haftasının dersleri `to` haftasının aynı gün ve saatine eklenir. Başlama saati geçmiş, zaten programda olan veya salonu / eğitmeni dolu dersler atlanır ve nedeniyle döner. Katılımcılar yoklaması boş olarak eklenir; ders türünden çıkmış veya o saatte dersi olan üye eklenmez. Yeni SQL gerekmez | `SessionService.CopyWeek`, `IStudioRepository.AddSessionsWithBookings` |
 | Performans | Oturumlar adlarıyla tek `JOIN` sorgusunda, salon / eğitmen / ders türü listeleri ve özet sayıları veritabanına tek gidişte okunur; bağlantılar açık tutulur | `GetSessionDetails`, `GetCatalog`, `GetSummaryCounts`, `Program.cs` |
 | Performans | Üyenin oturumları ve oturum taşırken çakışma kontrolü, kayıt başına değil toplu sorguyla okunur | `GetSessionsForMember`, `SessionService.ValidateBookings` |
+| Performans | Rapor, hakediş ve doluluk ekranlarının listeleri veritabanına tek gidişte istenir | `GetCollectionData`, `GetPayoutData`, `GetOccupancyData` |
+| Giriş (isteğe bağlı) | `POST /api/auth/login`; şifre tanımlıysa diğer istekler anahtar ister, 5 yanlış denemede 1 dakika kilit | `AuthController`, `AuthService`, `Program.cs` |
 | Eşzamanlı istek | Yazma istekleri sırayla işlenir; aynı anda gelen iki istek mükerrer salon, aidat veya çakışan oturum açamaz (tek API süreci için) | `Controllers/SingleWriteFilter.cs` |
 | Gecikmiş aidat | `GET /api/insights/getOverdueDues` — dönemi bu aydan önce olup ödenmemiş aidatlar, kaç ay geciktiği ve toplamı | `InsightsController`, `InsightService` |
 | Eğitmen hakedişi | `GET /api/insights/getTrainerPayouts?period=2026-12` — yalnızca bitmiş dersler; her ders 1 saat ve o gün geçerli ücretle (`trainer_fees`) sayılır. Bitmemişler `plannedCount` | `InsightService.GetTrainerPayouts` |
@@ -126,6 +128,18 @@ npm run dev   # http://localhost:5173
 ```
 
 API: <http://localhost:5050>, Swagger: <http://localhost:5050/swagger>.
+
+## Giriş şifresi (isteğe bağlı)
+
+`Auth:Password` tanımlıysa arayüz giriş ekranı gösterir ve API, `POST /api/auth/login` dışındaki isteklerde oturum anahtarı ister. Tanımlı değilse giriş istenmez. Şifre koda veya `appsettings.json` dosyasına yazılmaz:
+
+```bash
+dotnet user-secrets set "Auth:Password" "kendi-şifreniz"
+```
+
+Şifre açıkken Swagger'da önce `POST /api/auth/login` çalıştırılır, dönen `token` **Authorize** düğmesine yapıştırılır.
+
+Komuttan sonra API yeniden başlatılır. Şifreyi kaldırmak için: `dotnet user-secrets remove "Auth:Password"`. Oturum 12 saat sürer; API yeniden başlayınca tekrar giriş yapılır.
 
 ## Veritabanı
 
