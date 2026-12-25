@@ -29,6 +29,28 @@ function equal(name, actual, expected) {
   checks++;
   if (JSON.stringify(actual) !== JSON.stringify(expected)) failures.push(`${name}: beklenen ${JSON.stringify(expected)}, gelen ${JSON.stringify(actual)}`);
 }
+// [Armanio] İsteğe bağlı giriş: şifre tanımlı ikinci bir geçici API açılır (port 5072).
+async function authentication() {
+  const url = 'http://localhost:5072';
+  const secured = spawn('dotnet', ['bin/Debug/net10.0/StudioManagement.dll'], {
+    cwd: root, stdio: ['ignore', 'ignore', 'inherit'],
+    env: { ...inherited, ASPNETCORE_ENVIRONMENT: 'Development', ASPNETCORE_URLS: url, Storage__Provider: 'Memory', Demo__Public: 'false', Auth__Password: 'deneme-sifresi' },
+  });
+  const status = async (path, options) => (await fetch(url + path, options)).status;
+  const login = (password) => fetch(`${url}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
+  try {
+    for (let i = 0; i < 100 && !(await fetch(`${url}/swagger/v1/swagger.json`).catch(() => null)); i++) await new Promise((r) => setTimeout(r, 200));
+    equal('anahtarsız istek reddedilir', await status('/api/rooms/getRooms'), 401);
+    equal('uydurma anahtar reddedilir', await status('/api/rooms/getRooms', { headers: { Authorization: 'Bearer 99999999999.AB' } }), 401);
+    equal('yanlış şifre', (await login('yanlis')).status, 401);
+    const { token } = await (await login('deneme-sifresi')).json();
+    equal('geçerli anahtar kabul edilir', await status('/api/rooms/getRooms', { headers: { Authorization: `Bearer ${token}` } }), 200);
+    const document = await (await fetch(`${url}/swagger/v1/swagger.json`)).json();
+    equal('Swagger anahtar alanı', document.components?.securitySchemes?.bearer?.scheme, 'bearer');
+    for (let i = 0; i < 5; i++) await login('yanlis');
+    equal('art arda yanlış denemede kilit', (await login('deneme-sifresi')).status, 429);
+  } finally { secured.kill(); }
+}
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
 const day = (n) => { const d = new Date(`${today}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const period = today.slice(0, 7);
@@ -166,6 +188,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   await run();
+  await authentication();
   failures.forEach((failure) => console.error(`HATA  ${failure}`));
   console.log(failures.length ? `${checks} kontrolden ${failures.length} tanesi başarısız.` : `BAŞARILI: ${checks} kontrolün tamamı geçti.`);
   process.exitCode = failures.length ? 1 : 0;
