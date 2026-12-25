@@ -8,6 +8,39 @@ namespace StudioManagement.Repositories;
 // [Armanio] Silme, CRUD, katılım kaydı ve rapor sorguları eklendi (database/03_armanio.sql gerekir).
 public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepository
 {
+    private const string SessionsBetweenSql = """
+        SELECT id, session_date, start_time, lesson_type_id, room_id, trainer_id FROM studio.sessions
+        WHERE session_date BETWEEN @from AND @to ORDER BY session_date, start_time, id
+        """;
+    private const string BookingsBetweenSql = """
+        SELECT b.session_id, b.member_id, b.attended FROM studio.session_bookings b
+        JOIN studio.sessions s ON s.id = b.session_id WHERE s.session_date BETWEEN @from AND @to
+        """;
+    private const string CollectionTotalsSql = """
+        SELECT
+        coalesce(sum(amount) FILTER (WHERE is_paid AND paid_at BETWEEN @from AND @to), 0),
+        count(*) FILTER (WHERE is_paid AND paid_at BETWEEN @from AND @to)::int,
+        coalesce(sum(amount) FILTER (WHERE NOT is_paid AND period = ANY(@periods)), 0),
+        count(*) FILTER (WHERE NOT is_paid AND period = ANY(@periods))::int,
+        coalesce(sum(amount) FILTER (WHERE is_paid AND period = ANY(@periods)), 0)
+        FROM (
+        SELECT period, amount, is_paid, paid_at FROM studio.membership_dues
+        UNION ALL SELECT period, amount, true, paid_at FROM studio.archived_payments
+        ) AS payments
+        WHERE (is_paid AND paid_at BETWEEN @from AND @to) OR period = ANY(@periods)
+        """;
+    private const string DailyCollectionsSql = """
+        SELECT paid_at, sum(amount) FROM (
+        SELECT paid_at, amount FROM studio.membership_dues WHERE is_paid
+        UNION ALL SELECT paid_at, amount FROM studio.archived_payments
+        ) AS payments
+        WHERE paid_at BETWEEN @from AND @to GROUP BY paid_at ORDER BY paid_at
+        """;
+    private const string RoomsSql = "SELECT id, name, capacity FROM studio.rooms ORDER BY id";
+    private const string TrainersSql = "SELECT id, name, hourly_fee FROM studio.trainers ORDER BY id";
+    private const string LessonTypesSql = "SELECT id, name FROM studio.lesson_types ORDER BY id";
+    private const string TrainerFeesSql = "SELECT trainer_id, effective_from, hourly_fee FROM studio.trainer_fees ORDER BY trainer_id, effective_from";
+
     public void CheckConnection()
     {
         using var command = dataSource.CreateCommand("""
@@ -26,7 +59,7 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
     }
 
     // Salon
-    public IReadOnlyList<Room> GetRooms() => Query("SELECT id, name, capacity FROM studio.rooms ORDER BY id", ReadRoom);
+    public IReadOnlyList<Room> GetRooms() => Query(RoomsSql, ReadRoom);
     public Room AddRoom(string name, int? capacity) => Query("INSERT INTO studio.rooms (name, capacity) VALUES (@name, @capacity) RETURNING id, name, capacity",
         ReadRoom, ("name", name), ("capacity", capacity)).Single();
     public void UpdateRoom(Room room) => Update("UPDATE studio.rooms SET name = @name, capacity = @capacity WHERE id = @id",
@@ -34,13 +67,13 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
     public void DeleteRoom(int id) => Update("DELETE FROM studio.rooms WHERE id = @id", ("id", id));
 
     // Eğitmen
-    public IReadOnlyList<Trainer> GetTrainers() => Query("SELECT id, name, hourly_fee FROM studio.trainers ORDER BY id", ReadTrainer);
+    public IReadOnlyList<Trainer> GetTrainers() => Query(TrainersSql, ReadTrainer);
     public Trainer? GetTrainer(int id) => Query("SELECT id, name, hourly_fee FROM studio.trainers WHERE id = @id",
         ReadTrainer, ("id", id)).SingleOrDefault();
     // Ücret geçmişi (database/05_history.sql): eğitmen ve geçmiş satırı aynı transaction'da yazılır.
     public IReadOnlyList<TrainerFee> GetTrainerFees() => Query(
-        "SELECT trainer_id, effective_from, hourly_fee FROM studio.trainer_fees ORDER BY trainer_id, effective_from",
-        row => new TrainerFee(row.GetInt32(0), row.GetFieldValue<DateOnly>(1), row.GetDecimal(2)));
+        TrainerFeesSql,
+        ReadFee);
     public Trainer AddTrainer(string name, decimal hourlyFee, DateOnly feeFrom)
     {
         using var connection = dataSource.OpenConnection();
@@ -82,7 +115,7 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
         ("DELETE FROM studio.trainers WHERE id = @id", true), id);
 
     // Ders türü
-    public IReadOnlyList<LessonType> GetLessonTypes() => Query("SELECT id, name FROM studio.lesson_types ORDER BY id", ReadLessonType);
+    public IReadOnlyList<LessonType> GetLessonTypes() => Query(LessonTypesSql, ReadLessonType);
     public LessonType AddLessonType(string name) => Query("INSERT INTO studio.lesson_types (name) VALUES (@name) RETURNING id, name",
         ReadLessonType, ("name", name)).Single();
     public void UpdateLessonType(LessonType lessonType) => Update("UPDATE studio.lesson_types SET name = @name WHERE id = @id",
@@ -171,10 +204,7 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
         if (roomId.HasValue) { sql += " AND room_id = @room"; parameters.Add(("room", roomId.Value)); }
         return Query(sql + " ORDER BY session_date, start_time, id", ReadSession, parameters.ToArray());
     }
-    public IReadOnlyList<Session> GetSessionsBetween(DateOnly from, DateOnly to) => Query("""
-        SELECT id, session_date, start_time, lesson_type_id, room_id, trainer_id FROM studio.sessions
-        WHERE session_date BETWEEN @from AND @to ORDER BY session_date, start_time, id
-        """, ReadSession, ("from", from), ("to", to));
+    public IReadOnlyList<Session> GetSessionsBetween(DateOnly from, DateOnly to) => Query(SessionsBetweenSql, ReadSession, ("from", from), ("to", to));
     public IReadOnlyList<Session> GetSessionsForMember(int memberId) => Query("""
         SELECT s.id, s.session_date, s.start_time, s.lesson_type_id, s.room_id, s.trainer_id
         FROM studio.sessions s JOIN studio.session_bookings b ON b.session_id = s.id
@@ -274,10 +304,7 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
         "UPDATE studio.session_bookings SET attended = @attended WHERE session_id = @session AND member_id = @member",
         ("attended", attended), ("session", sessionId), ("member", memberId));
     // Tarih aralığındaki oturumların katılım kayıtları tek sorguda okunur.
-    public IReadOnlyList<SessionBooking> GetBookingsBetween(DateOnly from, DateOnly to) => Query("""
-        SELECT b.session_id, b.member_id, b.attended FROM studio.session_bookings b
-        JOIN studio.sessions s ON s.id = b.session_id WHERE s.session_date BETWEEN @from AND @to
-        """, ReadBooking, ("from", from), ("to", to));
+    public IReadOnlyList<SessionBooking> GetBookingsBetween(DateOnly from, DateOnly to) => Query(BookingsBetweenSql, ReadBooking, ("from", from), ("to", to));
 
     // Aylık ödeme kayıtları
     public MembershipDue? GetDue(int memberId, string period) => Query("""
@@ -316,27 +343,46 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
         ("period", period), ("member", memberId), ("paid", isPaid));
 
     // Rapor: SUM ve COUNT veritabanında çalışır; API'ye yalnızca dört sayı gelir.
-    public CollectionTotals GetCollectionTotals(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods) => Query("""
-        SELECT
-          coalesce(sum(amount) FILTER (WHERE is_paid AND paid_at BETWEEN @from AND @to), 0),
-          count(*) FILTER (WHERE is_paid AND paid_at BETWEEN @from AND @to)::int,
-          coalesce(sum(amount) FILTER (WHERE NOT is_paid AND period = ANY(@periods)), 0),
-          count(*) FILTER (WHERE NOT is_paid AND period = ANY(@periods))::int,
-          coalesce(sum(amount) FILTER (WHERE is_paid AND period = ANY(@periods)), 0)
-        FROM (
-          SELECT period, amount, is_paid, paid_at FROM studio.membership_dues
-          UNION ALL SELECT period, amount, true, paid_at FROM studio.archived_payments
-        ) AS payments
-        WHERE (is_paid AND paid_at BETWEEN @from AND @to) OR period = ANY(@periods)
-        """, row => new CollectionTotals(row.GetDecimal(0), row.GetInt32(1), row.GetDecimal(2), row.GetInt32(3), row.GetDecimal(4)),
+    public CollectionTotals GetCollectionTotals(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods) => Query(CollectionTotalsSql, ReadTotals,
         ("from", from), ("to", to), ("periods", pendingPeriods.ToArray())).Single();
-    public IReadOnlyList<DailyCollection> GetDailyCollections(DateOnly from, DateOnly to) => Query("""
-        SELECT paid_at, sum(amount) FROM (
-          SELECT paid_at, amount FROM studio.membership_dues WHERE is_paid
-          UNION ALL SELECT paid_at, amount FROM studio.archived_payments
-        ) AS payments
-        WHERE paid_at BETWEEN @from AND @to GROUP BY paid_at ORDER BY paid_at
-        """, row => new DailyCollection(row.GetFieldValue<DateOnly>(0), row.GetDecimal(1)), ("from", from), ("to", to));
+    public IReadOnlyList<DailyCollection> GetDailyCollections(DateOnly from, DateOnly to) => Query(DailyCollectionsSql, ReadDaily, ("from", from), ("to", to));
+
+    // [Armanio] Rapor ekranları: sorgular tek pakette gider; uzak veritabanında her ek gidiş ~0,35 sn tutar.
+    public OccupancyData GetOccupancyData(DateOnly from, DateOnly to)
+    {
+        using var command = CreateCommand($"{SessionsBetweenSql};\n{BookingsBetweenSql};\n{RoomsSql};\n{LessonTypesSql}",
+            [("from", from), ("to", to)]);
+        using var reader = command.ExecuteReader();
+        var sessions = ReadAll(reader, ReadSession);
+        var bookings = ReadAll(reader, ReadBooking);
+        var rooms = ReadAll(reader, ReadRoom);
+        return new OccupancyData(sessions, bookings, rooms, ReadAll(reader, ReadLessonType));
+    }
+    public PayoutData GetPayoutData(DateOnly from, DateOnly to)
+    {
+        using var command = CreateCommand($"{SessionsBetweenSql};\n{TrainerFeesSql};\n{TrainersSql}", [("from", from), ("to", to)]);
+        using var reader = command.ExecuteReader();
+        var sessions = ReadAll(reader, ReadSession);
+        var fees = ReadAll(reader, ReadFee);
+        return new PayoutData(sessions, fees, ReadAll(reader, ReadTrainer));
+    }
+    public CollectionData GetCollectionData(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods)
+    {
+        using var command = CreateCommand($"{CollectionTotalsSql};\n{DailyCollectionsSql}",
+            [("from", from), ("to", to), ("periods", pendingPeriods.ToArray())]);
+        using var reader = command.ExecuteReader();
+        var totals = ReadAll(reader, ReadTotals).Single();
+        return new CollectionData(totals, ReadAll(reader, ReadDaily));
+    }
+
+    // Sıradaki sonuç kümesini okuyup okuyucuyu bir sonrakine geçirir.
+    private static List<T> ReadAll<T>(NpgsqlDataReader reader, Func<NpgsqlDataReader, T> map)
+    {
+        var results = new List<T>();
+        while (reader.Read()) results.Add(map(reader));
+        reader.NextResult();
+        return results;
+    }
 
     private List<T> Query<T>(string sql, Func<NpgsqlDataReader, T> map, params (string Name, object? Value)[] parameters)
     {
@@ -376,6 +422,9 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
         foreach (var parameter in parameters) command.Parameters.AddWithValue(parameter.Name, parameter.Value ?? DBNull.Value);
         return command;
     }
+    private static TrainerFee ReadFee(NpgsqlDataReader row) => new(row.GetInt32(0), row.GetFieldValue<DateOnly>(1), row.GetDecimal(2));
+    private static CollectionTotals ReadTotals(NpgsqlDataReader row) => new(row.GetDecimal(0), row.GetInt32(1), row.GetDecimal(2), row.GetInt32(3), row.GetDecimal(4));
+    private static DailyCollection ReadDaily(NpgsqlDataReader row) => new(row.GetFieldValue<DateOnly>(0), row.GetDecimal(1));
     private static Room ReadRoom(NpgsqlDataReader row) => new(row.GetInt32(0), row.GetString(1), row.IsDBNull(2) ? null : row.GetInt32(2));
     private static LessonType ReadLessonType(NpgsqlDataReader row) => new(row.GetInt32(0), row.GetString(1));
     private static Trainer ReadTrainer(NpgsqlDataReader row) => new(row.GetInt32(0), row.GetString(1), row.GetDecimal(2));

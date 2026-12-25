@@ -5,8 +5,22 @@ namespace StudioManagement.Repositories;
 // Veri okumak veya yazmak için hangi metotların kullanılacağını tanımlar.
 // Servis aynı metotları çağırır; verinin bellekten mi veritabanından mı geldiğini bilmez.
 // [Armanio] ile işaretli metotlar başlangıç projesine sonradan eklendi.
+public record OccupancyData(IReadOnlyList<Session> Sessions, IReadOnlyList<SessionBooking> Bookings,
+    IReadOnlyList<Room> Rooms, IReadOnlyList<LessonType> LessonTypes);
+public record PayoutData(IReadOnlyList<Session> Sessions, IReadOnlyList<TrainerFee> Fees, IReadOnlyList<Trainer> Trainers);
+public record CollectionData(CollectionTotals Totals, IReadOnlyList<DailyCollection> Daily);
+
 public interface IStudioRepository
 {
+    // [Armanio] Rapor ekranlarının ihtiyaç duyduğu listeler birlikte istenir. PostgreSQL bunları tek gidişte okur;
+    // bellek deposu aşağıdaki hazır gövdeleri kullanır.
+    OccupancyData GetOccupancyData(DateOnly from, DateOnly to) =>
+        new(GetSessionsBetween(from, to), GetBookingsBetween(from, to), GetRooms(), GetLessonTypes());
+    PayoutData GetPayoutData(DateOnly from, DateOnly to) =>
+        new(GetSessionsBetween(from, to), GetTrainerFees(), GetTrainers());
+    CollectionData GetCollectionData(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods) =>
+        new(GetCollectionTotals(from, to, pendingPeriods), GetDailyCollections(from, to));
+
     // Salon
     IReadOnlyList<Room> GetRooms();
     Room AddRoom(string name, int? capacity);        // [Armanio]

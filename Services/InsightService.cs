@@ -31,10 +31,11 @@ public class InsightService(IStudioRepository repository, StudioClock clock)
         var (name, from, to) = Month(period);
         // Yalnızca bitmiş dersler hakediş doğurur; planlananlar ayrıca sayılır.
         var now = clock.Now;
-        var sessions = repository.GetSessionsBetween(from, to);
+        var data = repository.GetPayoutData(from, to);
+        var sessions = data.Sessions;
         var given = sessions.Where(x => x.HasEnded(now)).ToLookup(x => x.TrainerId);
-        var history = repository.GetTrainerFees().ToLookup(x => x.TrainerId);
-        var rows = repository.GetTrainers().Select(t =>
+        var history = data.Fees.ToLookup(x => x.TrainerId);
+        var rows = data.Trainers.Select(t =>
             {
                 // Her ders, yapıldığı gün geçerli olan ücretle hesaplanır; sonraki ücret değişikliği geçmişi etkilemez.
                 var fees = given[t.Id].OrderBy(x => x.StartsAt).Select(x => FeeOn(t, history[t.Id], x.Date)).ToArray();
@@ -57,8 +58,8 @@ public class InsightService(IStudioRepository repository, StudioClock clock)
     public OccupancyReportDto GetOccupancy(string? period)
     {
         var (name, from, to) = Month(period);
-        var sessions = repository.GetSessionsBetween(from, to);
-        var bookings = repository.GetBookingsBetween(from, to);
+        var data = repository.GetOccupancyData(from, to);
+        var (sessions, bookings) = (data.Sessions, data.Bookings);
         var perSession = bookings.GroupBy(x => x.SessionId).ToDictionary(g => g.Key, g => g.Count());
         UsageRowDto Row(int id, string rowName, IReadOnlyCollection<Session> items)
         {
@@ -67,10 +68,10 @@ public class InsightService(IStudioRepository repository, StudioClock clock)
                 sessions.Count == 0 ? 0 : (int)Math.Round(items.Count * 100m / sessions.Count),
                 items.Count == 0 ? 0 : Math.Round((decimal)booked / items.Count, 1));
         }
-        var rooms = repository.GetRooms()
+        var rooms = data.Rooms
             .Select(r => Row(r.Id, r.Name, sessions.Where(s => s.RoomId == r.Id).ToArray()))
             .OrderByDescending(x => x.SessionCount).ThenBy(x => x.Name).ToArray();
-        var lessons = repository.GetLessonTypes()
+        var lessons = data.LessonTypes
             .Select(l => Row(l.Id, l.Name, sessions.Where(s => s.LessonTypeId == l.Id).ToArray()))
             .OrderByDescending(x => x.BookingCount).ThenByDescending(x => x.SessionCount).ThenBy(x => x.Name).ToArray();
         return new OccupancyReportDto(name, from, to, sessions.Count, bookings.Count,

@@ -23,8 +23,9 @@ public class ReportService(IStudioRepository repository, StudioClock clock)
         // Bekleyen aidat ve tahsilat oranı, rapor gününün ait olduğu tek aya göre hesaplanır.
         // (Ay sonuna denk gelen haftada iki ayın bütün bekleyenleri sayılmaz.)
         var periods = new[] { day.ToString("yyyy-MM", CultureInfo.InvariantCulture) };
-        var totals = repository.GetCollectionTotals(from, to, periods);
-        var daily = repository.GetDailyCollections(from, to).ToDictionary(x => x.Date, x => x.Amount);
+        var data = repository.GetCollectionData(from, to, periods);
+        var totals = data.Totals;
+        var daily = data.Daily.ToDictionary(x => x.Date, x => x.Amount);
         var days = Enumerable.Range(0, to.DayNumber - from.DayNumber + 1)
             .Select(i => from.AddDays(i))
             .Select(d => new DailyCollectionDto(d, daily.GetValueOrDefault(d)))
