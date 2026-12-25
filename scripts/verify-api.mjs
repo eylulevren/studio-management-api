@@ -29,6 +29,28 @@ function equal(name, actual, expected) {
   checks++;
   if (JSON.stringify(actual) !== JSON.stringify(expected)) failures.push(`${name}: beklenen ${JSON.stringify(expected)}, gelen ${JSON.stringify(actual)}`);
 }
+// [Armanio] İsteğe bağlı giriş: şifre tanımlı ikinci bir geçici API açılır (port 5072).
+async function authentication() {
+  const url = 'http://localhost:5072';
+  const secured = spawn('dotnet', ['bin/Debug/net10.0/StudioManagement.dll'], {
+    cwd: root, stdio: ['ignore', 'ignore', 'inherit'],
+    env: { ...inherited, ASPNETCORE_ENVIRONMENT: 'Development', ASPNETCORE_URLS: url, Storage__Provider: 'Memory', Demo__Public: 'false', Auth__Password: 'deneme-sifresi' },
+  });
+  const status = async (path, options) => (await fetch(url + path, options)).status;
+  const login = (password) => fetch(`${url}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
+  try {
+    for (let i = 0; i < 100 && !(await fetch(`${url}/swagger/v1/swagger.json`).catch(() => null)); i++) await new Promise((r) => setTimeout(r, 200));
+    equal('anahtarsız istek reddedilir', await status('/api/rooms/getRooms'), 401);
+    equal('uydurma anahtar reddedilir', await status('/api/rooms/getRooms', { headers: { Authorization: 'Bearer 99999999999.AB' } }), 401);
+    equal('yanlış şifre', (await login('yanlis')).status, 401);
+    const { token } = await (await login('deneme-sifresi')).json();
+    equal('geçerli anahtar kabul edilir', await status('/api/rooms/getRooms', { headers: { Authorization: `Bearer ${token}` } }), 200);
+    const document = await (await fetch(`${url}/swagger/v1/swagger.json`)).json();
+    equal('Swagger anahtar alanı', document.components?.securitySchemes?.bearer?.scheme, 'bearer');
+    for (let i = 0; i < 5; i++) await login('yanlis');
+    equal('art arda yanlış denemede kilit', (await login('deneme-sifresi')).status, 429);
+  } finally { secured.kill(); }
+}
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
 const day = (n) => { const d = new Date(`${today}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const period = today.slice(0, 7);
@@ -59,6 +81,38 @@ async function contactsAndCapacity() {
   await expect('kontenjanı kaldırma', 200, 'PUT', `rooms/updateRoom/${small.id}`, { name: small.name, capacity: 0 });
   await expect('sınırsız ders', 201, 'POST', `members/createMemberSession/${second.id}`, { sessionId: lesson.id });
   await expect('kayıtlıdan az kontenjan', 409, 'PUT', `rooms/updateRoom/${small.id}`, { name: small.name, capacity: 1 });
+}
+
+// [Armanio] Bekleme listesi: dolu derse sıraya yazılır, yer açılınca sıradaki üye derse alınır.
+async function waitingList() {
+  const room = await expect('tek kişilik salon', 201, 'POST', 'rooms/createRoom', { name: 'Bekleme Salonu', capacity: 1 });
+  const trainer = await expect('yeni eğitmen', 201, 'POST', 'trainers/createTrainer', { name: 'Bekleme Eğitmeni', hourlyFee: 100 });
+  const lesson = await expect('bekleme dersi', 201, 'POST', 'sessions/createSession', session(day(500), '10.00', 1, room.id, trainer.id));
+  const ids = [];
+  for (const name of ['Sıra Bir', 'Sıra İki', 'Sıra Üç', 'Sıra Dört']) {
+    const { id } = await expect('sıradaki üye', 201, 'POST', 'members/createMember', { name });
+    await expect('ders türü', 200, 'PUT', `members/updateMemberLessons/${id}`, { lessonTypeIds: [1] });
+    ids.push(id);
+  }
+  const [a, b, c, d] = ids;
+  const list = async () => (await send('GET', `waitlist/getWaitlist/${lesson.id}`)).data;
+  const inLesson = async () => (await send('GET', `insights/getAttendance/${lesson.id}`)).data.members.map((m) => m.memberId);
+  equal('liste açık', (await list()).enabled, true);
+  await expect('yer varken sıraya yazılmaz', 409, 'POST', `waitlist/createEntry/${lesson.id}`, { memberId: a });
+  await expect('derse katılım', 201, 'POST', `members/createMemberSession/${a}`, { sessionId: lesson.id });
+  for (const id of [b, c, d]) await expect('sıraya yazılır', 201, 'POST', `waitlist/createEntry/${lesson.id}`, { memberId: id });
+  await expect('ikinci kez yazılmaz', 409, 'POST', `waitlist/createEntry/${lesson.id}`, { memberId: b });
+  await expect('kayıtlı üye yazılmaz', 409, 'POST', `waitlist/createEntry/${lesson.id}`, { memberId: a });
+  await expect('olmayan oturum', 404, 'GET', 'waitlist/getWaitlist/99999');
+  equal('sıra korunur', (await list()).members.map((m) => m.memberId), [b, c, d]);
+  await expect('dersten çıkarma', 204, 'DELETE', `members/deleteMemberSession/${a}/${lesson.id}`);
+  equal('ilk sıradaki derse alınır', await inLesson(), [b]);
+  await expect('üye silme', 204, 'DELETE', `members/deleteMember/${b}`);
+  equal('silinince sıradaki alınır', await inLesson(), [c]);
+  await expect('kontenjan artışı', 200, 'PUT', `rooms/updateRoom/${room.id}`, { name: room.name, capacity: 2 });
+  equal('yer açılınca alınır', (await inLesson()).sort((x, y) => x - y), [c, d]);
+  equal('liste boşalır', (await list()).members.length, 0);
+  await expect('listede olmayan', 404, 'DELETE', `waitlist/deleteEntry/${lesson.id}/${d}`);
 }
 
 async function run() {
@@ -157,6 +211,7 @@ async function run() {
   const race = await Promise.all(Array.from({ length: 12 }, () => send('POST', 'rooms/createRoom', { name: 'Eşzamanlı' })));
   equal('eşzamanlı istekte tek kayıt', race.filter((r) => r.status === 201).length, 1);
   await contactsAndCapacity();
+  await waitingList();
 }
 
 try {
@@ -166,6 +221,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   await run();
+  await authentication();
   failures.forEach((failure) => console.error(`HATA  ${failure}`));
   console.log(failures.length ? `${checks} kontrolden ${failures.length} tanesi başarısız.` : `BAŞARILI: ${checks} kontrolün tamamı geçti.`);
   process.exitCode = failures.length ? 1 : 0;

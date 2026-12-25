@@ -6,6 +6,12 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <UserSecretsId>studio-management-api-local</UserSecretsId>
   </PropertyGroup>
+  <!-- Testler ayrı projedir; API derlemesine katılmaz. -->
+  <ItemGroup>
+    <Compile Remove="tests/**" />
+    <Content Remove="tests/**" />
+    <None Remove="tests/**" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Swashbuckle.AspNetCore" Version="10.3.1" />
     <PackageReference Include="Npgsql" Version="10.0.0" />

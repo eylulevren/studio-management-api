@@ -19,7 +19,7 @@ Kodda eklenen metotlar ve dosyalar `[Armanio]` yorumuyla işaretlidir.
 ### Eklenen / değiştirilen
 | Yönerge maddesi | Ne eklendi | Dosyalar |
 |---|---|---|
-| 1. Üyeler CRUD | `DELETE /api/members/deleteMember/{id}` — kimlikle siler; aynı adlı diğer üye kalır. Üyenin ders kayıtları, oturum katılımları ve aidatları tek transaction'da silinir; ödenmiş aidatlar adsız olarak `archived_payments` tablosuna geçer, geçmiş tahsilat raporu azalmaz | `MembersController`, `MemberService.Delete`, `IStudioRepository.DeleteMember` |
+| 1. Üyeler CRUD | `DELETE /api/members/deleteMember/{id}` — kimlikle siler; aynı adlı diğer üye kalır. Üyenin ders kayıtları, oturum katılımları ve aidatları tek transaction'da silinir; ödenmiş aidatlar adsız olarak `archived_payments` tablosuna geçer, geçmiş tahsilat raporu azalmaz | `MembersController`, `MemberService.DeleteAsync`, `IStudioRepository.DeleteMemberAsync` |
 | 2. Salon / Eğitmen / Ders türü CRUD | Her biri için `create…`, `update…`, `delete…`, `get…ById`. Oturumu olan salon, eğitmen veya ders türü **409 Conflict** ile korunur ("önce oturumları başka salona taşıyın") | `RoomsController`, `RoomService.Delete`, `TrainerService`, `LessonTypeService` |
 | 3. Ders programı ve ders kayıtları | `deleteSession`, haftalık takvim (`getWeeklySessions`), üye–oturum kaydı: `getMemberSessions`, `createMemberSession`, `deleteMemberSession` (yalnızca bağlantı silinir). Her ders 1 saat sürer: aynı salon, eğitmen veya üye süresi kesişen iki derste olamaz (409). Üyenin yaklaşan dersi olan tür kaldırılamaz; "geldi" işaretli ders ileri taşınamaz (409) | `SessionService`, `MemberLessonService`, `Models/SessionBooking.cs` |
 | 4. Aidatlar | `DuesController`: `getDues` (dönem / üye / durum filtresi), `createDue`, `updateDue` (ödendi ↔ bekliyor), `deleteDue`. `getMembersWithoutDue?period=` o ay kaydı olmayan üyeleri verir. Ödeme günü (`paidAt`) tutulur | `DuesController`, `MembershipFeeService` |
@@ -29,6 +29,8 @@ Kodda eklenen metotlar ve dosyalar `[Armanio]` yorumuyla işaretlidir.
 | Hafta kopyalama | `POST /api/sessions/copyWeek` gövde `{"from":"2026-12-14","to":"2026-12-21","includeMembers":true}` — `from` haftasının dersleri `to` haftasının aynı gün ve saatine eklenir. Başlama saati geçmiş, zaten programda olan veya salonu / eğitmeni dolu dersler atlanır ve nedeniyle döner. Katılımcılar yoklaması boş olarak eklenir; ders türünden çıkmış veya o saatte dersi olan üye eklenmez. Yeni SQL gerekmez | `SessionService.CopyWeek`, `IStudioRepository.AddSessionsWithBookings` |
 | Performans | Oturumlar adlarıyla tek `JOIN` sorgusunda, salon / eğitmen / ders türü listeleri ve özet sayıları veritabanına tek gidişte okunur; bağlantılar açık tutulur | `GetSessionDetails`, `GetCatalog`, `GetSummaryCounts`, `Program.cs` |
 | Performans | Üyenin oturumları ve oturum taşırken çakışma kontrolü, kayıt başına değil toplu sorguyla okunur | `GetSessionsForMember`, `SessionService.ValidateBookings` |
+| Performans | Rapor, hakediş ve doluluk ekranlarının listeleri veritabanına tek gidişte istenir | `GetCollectionData`, `GetPayoutData`, `GetOccupancyData` |
+| Giriş (isteğe bağlı) | `POST /api/auth/login`; şifre tanımlıysa diğer istekler anahtar ister, 5 yanlış denemede 1 dakika kilit | `AuthController`, `AuthService`, `Program.cs` |
 | Eşzamanlı istek | Yazma istekleri sırayla işlenir; aynı anda gelen iki istek mükerrer salon, aidat veya çakışan oturum açamaz (tek API süreci için) | `Controllers/SingleWriteFilter.cs` |
 | Gecikmiş aidat | `GET /api/insights/getOverdueDues` — dönemi bu aydan önce olup ödenmemiş aidatlar, kaç ay geciktiği ve toplamı | `InsightsController`, `InsightService` |
 | Eğitmen hakedişi | `GET /api/insights/getTrainerPayouts?period=2026-12` — yalnızca bitmiş dersler; her ders 1 saat ve o gün geçerli ücretle (`trainer_fees`) sayılır. Bitmemişler `plannedCount` | `InsightService.GetTrainerPayouts` |
@@ -47,7 +49,9 @@ denk gelen haftada iki ayın bekleyenleri toplanmaz). Tahsilat oranı aynı ayı
 ### Supabase kurulumu (Armanio)
 1. Yeni projede: SQL Editor → `database/01_schema.sql` → `02_seed.sql` → **`03_armanio.sql`** → **`04_attendance.sql`**
    (yoklama sütunu) → **`05_history.sql`** (ücret geçmişi ve arşivlenmiş ödemeler) → **`06_contacts_capacity.sql`**
-   (üye telefon / e-posta, salon kontenjanı). Biri eksikse API başlamaz ve nedenini yazar.
+   (üye telefon / e-posta, salon kontenjanı). Biri eksikse API başlamaz ve nedenini yazar. Ardından
+   **`07_waitlist_overlap.sql`** (saati kesişen dersleri veritabanı da reddeder, bekleme listesi). 07 çalıştırılmadıysa
+   API yine açılır; yalnızca bekleme listesi kapalı kalır.
 2. Başlangıç şeması zaten kuruluysa **`database/03_armanio.sql`**, ardından **`database/04_attendance.sql`** **`database/05_history.sql`** ve **`database/06_contacts_capacity.sql`** dosyalarını bir kez çalıştırın
    (`postgres` rolüyle). Dosya tekrar çalıştırılabilir: `paid_at` sütunu, `session_bookings` tablosu,
    RLS politikası, `studio_backend` için ekleme/silme yetkileri ve dans kursu örnek verisi gelir.
@@ -55,6 +59,11 @@ denk gelen haftada iki ayın bekleyenleri toplanmaz). Tahsilat oranı aynı ayı
    "Supabase PostgreSQL" bölümü). Eksik SQL dosyası, yanlış parola veya
    ulaşılamayan sunucu varsa API başlarken nedenini yazar. `http` profili ise geçici bellek verisiyle çalışır;
    kayıtlar yeniden başlatınca silinir.
+
+| Bekleme listesi | Dolu ve başlamamış derse üye sıraya yazılır; yer açılınca (katılım kaldırma, üye silme, kontenjan artışı, büyük salona taşıma) ilk uygun üye derse alınır | `WaitlistController`, `WaitlistService`, `database/07_waitlist_overlap.sql` |
+| Veritabanı koruması | Aynı salonda veya eğitmende saati kesişen ders, API atlansa da PostgreSQL `EXCLUDE` kısıtıyla reddedilir (409) | `database/07_waitlist_overlap.sql`, `ApiExceptionFilter` |
+| Asenkron erişim | Controller → Service → Repository zinciri `async` / `await` kullanır (ör. `DeleteMemberAsync`); veritabanı yanıtı beklenirken sunucu iş parçacığı boşta kalır | tüm katmanlar |
+| Birim testleri | İş kuralları bellek deposuyla sınanır | `tests/StudioManagement.Tests` |
 
 ### Yeni endpoint'ler
 | Metot ve yol | Gövde örneği | Başarılı / hata |
@@ -80,6 +89,9 @@ denk gelen haftada iki ayın bekleyenleri toplanmaz). Tahsilat oranı aynı ayı
 | GET `/api/insights/getOverdueDues` | — | 200 |
 | GET `/api/insights/getTrainerPayouts?period=2026-12` | — | 200; geçersiz dönem 400 |
 | GET `/api/insights/getOccupancy?period=2026-12` | — | 200; geçersiz dönem 400 |
+| GET `/api/waitlist/getWaitlist/{sessionId}` | — | 200 `{enabled,full,capacity,bookedCount,members,candidates}` |
+| POST `/api/waitlist/createEntry/{sessionId}` | `{"memberId":3}` | 201; derste yer varsa veya zaten listedeyse 409 |
+| DELETE `/api/waitlist/deleteEntry/{sessionId}/{memberId}` | — | 204; listede değilse 404 |
 | GET `/api/insights/getAttendance/{sessionId}` | — | 200; oturum yoksa 404 |
 | PUT `/api/insights/updateAttendance/{sessionId}/{memberId}` | `{"attended":true}` | 200; başlamamış derse "geldi" 400; kayıt yoksa 404 |
 
@@ -127,6 +139,18 @@ npm run dev   # http://localhost:5173
 
 API: <http://localhost:5050>, Swagger: <http://localhost:5050/swagger>.
 
+## Giriş şifresi (isteğe bağlı)
+
+`Auth:Password` tanımlıysa arayüz giriş ekranı gösterir ve API, `POST /api/auth/login` dışındaki isteklerde oturum anahtarı ister. Tanımlı değilse giriş istenmez. Şifre koda veya `appsettings.json` dosyasına yazılmaz:
+
+```bash
+dotnet user-secrets set "Auth:Password" "kendi-şifreniz"
+```
+
+Şifre açıkken Swagger'da önce `POST /api/auth/login` çalıştırılır, dönen `token` **Authorize** düğmesine yapıştırılır.
+
+Komuttan sonra API yeniden başlatılır. Şifreyi kaldırmak için: `dotnet user-secrets remove "Auth:Password"`. Oturum 12 saat sürer; API yeniden başlayınca tekrar giriş yapılır.
+
 ## Veritabanı
 
 | Model | `studio` tablosu ve sütunları |
@@ -141,6 +165,7 @@ API: <http://localhost:5050>, Swagger: <http://localhost:5050/swagger>.
 | SessionBooking | `session_bookings(member_id, session_id, attended)` |
 | Eğitmen ücret geçmişi | `trainer_fees(trainer_id, effective_from, hourly_fee)` |
 | Silinen üyelerin ödemeleri | `archived_payments(id, period, amount, paid_at)` |
+| Bekleme listesi | `session_waitlist(session_id, member_id, added_at)` |
 
 İlişkiler: bir oturum bir ders türüne, bir salona ve bir eğitmene bağlıdır. `enrollments` üyeyi ders
 türüne, `session_bookings` üyeyi oturuma bağlar (ikisi de çoktan çoğa). Aidat üyeye, ücret geçmişi
@@ -149,7 +174,7 @@ Ek sütun ve tablolar `03`–`06` numaralı SQL dosyalarıyla gelir.
 
 ### Bağlantı kurulumu
 
-1. SQL dosyalarını yukarıdaki "Supabase kurulumu" sırasıyla (`01`–`06`) `postgres` rolüyle çalıştırın.
+1. SQL dosyalarını yukarıdaki "Supabase kurulumu" sırasıyla (`01`–`07`) `postgres` rolüyle çalıştırın.
 2. `studio_backend` rolüne parola atayın (parolayı dosyaya yazmayın):
    `ALTER ROLE studio_backend PASSWORD '<parola>';`
 3. Supabase **Connect** panelinden host ve port bilgisini alın. Session pooler kullanıcı adı `studio_backend.<project-ref>` olur.
@@ -164,8 +189,8 @@ tablolarda RLS vardır ve `anon`, `authenticated`, `service_role` rollerinin eri
 
 ## Test
 
-`dotnet build`, ardından `node scripts/verify-api.mjs` (geçici bellek verisiyle çalışır, Supabase'e bağlanmaz).
-`scripts/verify-*.ps1` betikleri başlangıç projesine aittir ve Armanio verisiyle geçmez.
+Uçtan uca kontrol: `dotnet build StudioManagement.csproj`, ardından `node scripts/verify-api.mjs` (geçici bellek verisiyle çalışır, Supabase'e bağlanmaz).
+Birim testleri (xUnit, veritabanı gerekmez): `dotnet test tests/StudioManagement.Tests`.
 
 ## Public demo (isteğe bağlı)
 

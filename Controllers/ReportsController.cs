@@ -13,6 +13,6 @@ public class ReportsController(ReportService service) : ControllerBase
     [EndpointSummary("Haftalık (weekly) veya aylık (monthly) tahsilat raporunu getirir")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<CollectionReportDto> GetCollectionReport([FromQuery] string? type, [FromQuery] DateOnly? date)
-        => Ok(service.GetCollectionReport(type, date));
+    public async Task<ActionResult<CollectionReportDto>> GetCollectionReport([FromQuery] string? type, [FromQuery] DateOnly? date)
+        => Ok(await service.GetCollectionReportAsync(type, date));
 }

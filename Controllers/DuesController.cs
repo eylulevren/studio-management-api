@@ -15,26 +15,26 @@ public class DuesController(MembershipFeeService fees) : ControllerBase
     [EndpointSummary("Aidatları listeler; dönem, üye ve durum (all, paid, pending) filtresi isteğe bağlıdır")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<IReadOnlyList<DueListItemDto>> GetDues([FromQuery] string? period, [FromQuery] int? memberId, [FromQuery] string? status)
-        => Ok(fees.GetDues(period, memberId, status));
+    public async Task<ActionResult<IReadOnlyList<DueListItemDto>>> GetDues([FromQuery] string? period, [FromQuery] int? memberId, [FromQuery] string? status)
+        => Ok(await fees.GetDuesAsync(period, memberId, status));
 
     // Örnek: /api/dues/getMembersWithoutDue?period=2026-12
     [HttpGet("getMembersWithoutDue")]
     [EndpointSummary("Dönemde aidat kaydı olmayan üyeleri listeler (dönem: yyyy-MM)")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<IReadOnlyList<MemberWithoutDueDto>> GetMembersWithoutDue(
+    public async Task<ActionResult<IReadOnlyList<MemberWithoutDueDto>>> GetMembersWithoutDue(
         [FromQuery, Required(ErrorMessage = "Dönem yyyy-MM biçiminde olmalıdır; örnek: 2026-12.")] string? period)
-        => Ok(fees.GetMembersWithoutDue(period));
+        => Ok(await fees.GetMembersWithoutDueAsync(period));
 
     [HttpPost("createDue")]
     [EndpointSummary("Yeni aidat kaydı açar; aynı dönemde kayıt varsa 409 döner")]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public ActionResult<MembershipDueDto> Create(CreateDueRequest request)
+    public async Task<ActionResult<MembershipDueDto>> Create(CreateDueRequest request)
     {
-        var due = fees.CreateDue(request);
+        var due = await fees.CreateDueAsync(request);
         return Created($"/api/members/getMemberDue/{due.MemberId}/{due.Period}", due);
     }
 
@@ -43,8 +43,8 @@ public class DuesController(MembershipFeeService fees) : ControllerBase
     [EndpointSummary("Dönemde kaydı olmayan üyelere bekleyen aidat açar")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<CreateMissingDuesDto> CreateMissing(CreateMissingDuesRequest request)
-        => Ok(fees.CreateMissingDues(request));
+    public async Task<ActionResult<CreateMissingDuesDto>> CreateMissing(CreateMissingDuesRequest request)
+        => Ok(await fees.CreateMissingDuesAsync(request));
 
     // Ödendi / bekliyor durumunu ve tutarı değiştirir.
     [HttpPut("updateDue/{memberId:int}/{period}")]
@@ -52,17 +52,17 @@ public class DuesController(MembershipFeeService fees) : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<MembershipDueDto> Update(int memberId, string period, MembershipDueRequest request)
-        => Ok(fees.UpdateDue(memberId, period, request));
+    public async Task<ActionResult<MembershipDueDto>> Update(int memberId, string period, MembershipDueRequest request)
+        => Ok(await fees.UpdateDueAsync(memberId, period, request));
 
     [HttpDelete("deleteDue/{memberId:int}/{period}")]
     [EndpointSummary("Aidat kaydını siler")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public IActionResult Delete(int memberId, string period)
+    public async Task<IActionResult> Delete(int memberId, string period)
     {
-        fees.DeleteDue(memberId, period);
+        await fees.DeleteDueAsync(memberId, period);
         return NoContent();
     }
 }

@@ -12,24 +12,24 @@ public class LessonTypesController(LessonTypeService service) : ControllerBase
     [HttpGet("getLessonTypes")]
     [EndpointSummary("Ders türlerini listeler")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult<IReadOnlyList<LookupDto>> GetLessonTypes()
+    public async Task<ActionResult<IReadOnlyList<LookupDto>>> GetLessonTypes()
     {
-        return Ok(service.GetLessonTypes());
+        return Ok(await service.GetLessonTypesAsync());
     }
 
     [HttpGet("getLessonTypeById/{id:int}")]
     [EndpointSummary("Tek ders türünü getirir")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<LookupDto> GetById(int id) => Ok(service.GetById(id));
+    public async Task<ActionResult<LookupDto>> GetById(int id) => Ok(await service.GetByIdAsync(id));
 
     [HttpPost("createLessonType")]
     [EndpointSummary("Yeni ders türü ekler")]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<LookupDto> Create(NameRequest request)
+    public async Task<ActionResult<LookupDto>> Create(NameRequest request)
     {
-        var lesson = service.Create(request);
+        var lesson = await service.CreateAsync(request);
         return CreatedAtAction(nameof(GetById), new { id = lesson.Id }, lesson);
     }
 
@@ -38,16 +38,16 @@ public class LessonTypesController(LessonTypeService service) : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<LookupDto> Update(int id, NameRequest request) => Ok(service.Update(id, request));
+    public async Task<ActionResult<LookupDto>> Update(int id, NameRequest request) => Ok(await service.UpdateAsync(id, request));
 
     [HttpDelete("deleteLessonType/{id:int}")]
     [EndpointSummary("Ders türünü siler; oturumu veya kayıtlı üyesi varsa 409 döner")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public IActionResult Delete(int id)
+    public async Task<IActionResult> Delete(int id)
     {
-        service.Delete(id);
+        await service.DeleteAsync(id);
         return NoContent();
     }
 }

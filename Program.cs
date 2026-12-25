@@ -1,4 +1,5 @@
 // API başlarken depolamayı, servisleri, tarayıcı erişimini ve HTTP yollarını ayarlar.
+using Microsoft.OpenApi;
 using Microsoft.AspNetCore.Mvc;
 using StudioManagement.Controllers;
 using StudioManagement.Repositories;
@@ -43,9 +44,25 @@ builder.Services.AddControllers(options =>
             });
     });
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    // [Armanio] Giriş şifresi açıksa Swagger'da "Authorize" düğmesi çıkar; anahtar her isteğe eklenir.
+    if (string.IsNullOrEmpty(builder.Configuration["Auth:Password"])) return;
+    options.AddSecurityDefinition("bearer", new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        Description = "POST /api/auth/login yanıtındaki token değerini yapıştırın."
+    });
+    options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecuritySchemeReference("bearer", document)] = []
+    });
+});
 
 builder.Services.AddSingleton<StudioClock>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<AuthService>(); // [Armanio]
 // Memory geçicidir ve uygulama yeniden başlayınca sıfırlanır; Postgres veriyi kalıcı saklar.
 if (provider == "Memory")
 {
@@ -89,10 +106,11 @@ builder.Services.AddScoped<MemberLessonService>();
 builder.Services.AddScoped<MembershipFeeService>();
 builder.Services.AddScoped<ReportService>(); // [Armanio]
 builder.Services.AddScoped<InsightService>(); // [Armanio]
+builder.Services.AddScoped<WaitlistService>(); // [Armanio]
 
 var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddPolicy("React", policy =>
-    policy.WithOrigins(origins).WithMethods("GET", "POST", "PUT", "DELETE").WithHeaders("Content-Type")));
+    policy.WithOrigins(origins).WithMethods("GET", "POST", "PUT", "DELETE").WithHeaders("Content-Type", "Authorization")));
 
 var app = builder.Build();
 if (provider == "Postgres")
@@ -101,7 +119,7 @@ if (provider == "Postgres")
     {
         // Eksik şema veya ulaşılamayan DB, ilk öğrenci isteğini beklemeden anlaşılır hata verir.
         var repository = (PostgresStudioRepository)app.Services.GetRequiredService<IStudioRepository>();
-        repository.CheckConnection();
+        await repository.CheckConnectionAsync();
     }
     catch (Exception error) when (error is NpgsqlException or ArgumentException or TimeoutException)
     {
@@ -144,5 +162,25 @@ if (app.Environment.IsDevelopment() && !publicDemo)
     app.UseSwaggerUI();
 }
 app.UseCors("React");
+// [Armanio] Şifre tanımlıysa giriş dışındaki tüm API istekleri geçerli oturum anahtarı ister.
+var auth = app.Services.GetRequiredService<AuthService>();
+if (auth.Enabled && !publicDemo)
+{
+    app.Use(async (context, next) =>
+    {
+        var path = context.Request.Path;
+        if (path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/auth"))
+        {
+            var header = context.Request.Headers.Authorization.ToString();
+            if (!header.StartsWith("Bearer ", StringComparison.Ordinal) || !auth.IsValid(header["Bearer ".Length..]))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new ProblemDetails { Status = 401, Title = "Giriş yapmanız gerekiyor." });
+                return;
+            }
+        }
+        await next(context);
+    });
+}
 app.MapControllers();
 app.Run();
