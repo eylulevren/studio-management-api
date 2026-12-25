@@ -41,9 +41,9 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
     private const string LessonTypesSql = "SELECT id, name FROM studio.lesson_types ORDER BY id";
     private const string TrainerFeesSql = "SELECT trainer_id, effective_from, hourly_fee FROM studio.trainer_fees ORDER BY trainer_id, effective_from";
 
-    public void CheckConnection()
+    public async Task CheckConnectionAsync()
     {
-        using var command = dataSource.CreateCommand("""
+        await using var command = dataSource.CreateCommand("""
             SELECT id, name, capacity FROM studio.rooms LIMIT 0;
             SELECT id, name, hourly_fee FROM studio.trainers LIMIT 0;
             SELECT id, name FROM studio.lesson_types LIMIT 0;
@@ -55,101 +55,101 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
             SELECT trainer_id, effective_from, hourly_fee FROM studio.trainer_fees LIMIT 0;
             SELECT period, amount, paid_at FROM studio.archived_payments LIMIT 0;
             """);
-        command.ExecuteNonQuery();
+        await command.ExecuteNonQueryAsync();
+        HasWaitlist = await ScalarAsync("SELECT (to_regclass('studio.session_waitlist') IS NOT NULL)::int") == 1;
     }
 
     // Salon
-    public IReadOnlyList<Room> GetRooms() => Query(RoomsSql, ReadRoom);
-    public Room AddRoom(string name, int? capacity) => Query("INSERT INTO studio.rooms (name, capacity) VALUES (@name, @capacity) RETURNING id, name, capacity",
-        ReadRoom, ("name", name), ("capacity", capacity)).Single();
-    public void UpdateRoom(Room room) => Update("UPDATE studio.rooms SET name = @name, capacity = @capacity WHERE id = @id",
+    public async Task<IReadOnlyList<Room>> GetRoomsAsync() => await QueryAsync(RoomsSql, ReadRoom);
+    public Task<Room> AddRoomAsync(string name, int? capacity) => SingleAsync("INSERT INTO studio.rooms (name, capacity) VALUES (@name, @capacity) RETURNING id, name, capacity",
+        ReadRoom, ("name", name), ("capacity", capacity));
+    public Task UpdateRoomAsync(Room room) => UpdateAsync("UPDATE studio.rooms SET name = @name, capacity = @capacity WHERE id = @id",
         ("name", room.Name), ("capacity", room.Capacity), ("id", room.Id));
-    public void DeleteRoom(int id) => Update("DELETE FROM studio.rooms WHERE id = @id", ("id", id));
+    public Task DeleteRoomAsync(int id) => UpdateAsync("DELETE FROM studio.rooms WHERE id = @id", ("id", id));
 
     // Eğitmen
-    public IReadOnlyList<Trainer> GetTrainers() => Query(TrainersSql, ReadTrainer);
-    public Trainer? GetTrainer(int id) => Query("SELECT id, name, hourly_fee FROM studio.trainers WHERE id = @id",
-        ReadTrainer, ("id", id)).SingleOrDefault();
+    public async Task<IReadOnlyList<Trainer>> GetTrainersAsync() => await QueryAsync(TrainersSql, ReadTrainer);
+    public Task<Trainer?> GetTrainerAsync(int id) => FirstOrDefaultAsync("SELECT id, name, hourly_fee FROM studio.trainers WHERE id = @id",
+        ReadTrainer, ("id", id));
     // Ücret geçmişi (database/05_history.sql): eğitmen ve geçmiş satırı aynı transaction'da yazılır.
-    public IReadOnlyList<TrainerFee> GetTrainerFees() => Query(
+    public async Task<IReadOnlyList<TrainerFee>> GetTrainerFeesAsync() => await QueryAsync(
         TrainerFeesSql,
         ReadFee);
-    public Trainer AddTrainer(string name, decimal hourlyFee, DateOnly feeFrom)
+    public async Task<Trainer> AddTrainerAsync(string name, decimal hourlyFee, DateOnly feeFrom)
     {
-        using var connection = dataSource.OpenConnection();
-        using var transaction = connection.BeginTransaction();
-        using var insert = new NpgsqlCommand("INSERT INTO studio.trainers (name, hourly_fee) VALUES (@name, @fee) RETURNING id", connection, transaction);
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var insert = new NpgsqlCommand("INSERT INTO studio.trainers (name, hourly_fee) VALUES (@name, @fee) RETURNING id", connection, transaction);
         insert.Parameters.AddWithValue("name", name);
         insert.Parameters.AddWithValue("fee", hourlyFee);
-        var trainer = new Trainer((int)insert.ExecuteScalar()!, name, hourlyFee);
-        SaveTrainerFee(connection, transaction, trainer, feeFrom);
-        transaction.Commit();
+        var trainer = new Trainer((int)(await insert.ExecuteScalarAsync())!, name, hourlyFee);
+        await SaveTrainerFeeAsync(connection, transaction, trainer, feeFrom);
+        await transaction.CommitAsync();
         return trainer;
     }
-    public void UpdateTrainer(Trainer trainer, DateOnly feeFrom)
+    public async Task UpdateTrainerAsync(Trainer trainer, DateOnly feeFrom)
     {
-        using var connection = dataSource.OpenConnection();
-        using var transaction = connection.BeginTransaction();
-        using var update = new NpgsqlCommand("UPDATE studio.trainers SET name = @name, hourly_fee = @fee WHERE id = @id", connection, transaction);
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var update = new NpgsqlCommand("UPDATE studio.trainers SET name = @name, hourly_fee = @fee WHERE id = @id", connection, transaction);
         update.Parameters.AddWithValue("name", trainer.Name);
         update.Parameters.AddWithValue("fee", trainer.HourlyFee);
         update.Parameters.AddWithValue("id", trainer.Id);
-        if (update.ExecuteNonQuery() == 0) throw new KeyNotFoundException("Kayıt bulunamadı.");
-        SaveTrainerFee(connection, transaction, trainer, feeFrom);
-        transaction.Commit();
+        if (await update.ExecuteNonQueryAsync() == 0) throw new KeyNotFoundException("Kayıt bulunamadı.");
+        await SaveTrainerFeeAsync(connection, transaction, trainer, feeFrom);
+        await transaction.CommitAsync();
     }
     // Aynı gün ikinci değişiklik yeni satır açmaz, o günün ücretini düzeltir.
-    private static void SaveTrainerFee(NpgsqlConnection connection, NpgsqlTransaction transaction, Trainer trainer, DateOnly feeFrom)
+    private static async Task SaveTrainerFeeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Trainer trainer, DateOnly feeFrom)
     {
-        using var command = new NpgsqlCommand("""
+        await using var command = new NpgsqlCommand("""
             INSERT INTO studio.trainer_fees (trainer_id, effective_from, hourly_fee) VALUES (@id, @from, @fee)
             ON CONFLICT (trainer_id, effective_from) DO UPDATE SET hourly_fee = EXCLUDED.hourly_fee
             """, connection, transaction);
         command.Parameters.AddWithValue("id", trainer.Id);
         command.Parameters.AddWithValue("from", feeFrom);
         command.Parameters.AddWithValue("fee", trainer.HourlyFee);
-        command.ExecuteNonQuery();
+        await command.ExecuteNonQueryAsync();
     }
-    public void DeleteTrainer(int id) => InTransaction(
-        ("DELETE FROM studio.trainer_fees WHERE trainer_id = @id", false),
-        ("DELETE FROM studio.trainers WHERE id = @id", true), id);
+    public Task DeleteTrainerAsync(int id) => InTransactionAsync([("DELETE FROM studio.trainer_fees WHERE trainer_id = @id", false),
+        ("DELETE FROM studio.trainers WHERE id = @id", true)], id);
 
     // Ders türü
-    public IReadOnlyList<LessonType> GetLessonTypes() => Query(LessonTypesSql, ReadLessonType);
-    public LessonType AddLessonType(string name) => Query("INSERT INTO studio.lesson_types (name) VALUES (@name) RETURNING id, name",
-        ReadLessonType, ("name", name)).Single();
-    public void UpdateLessonType(LessonType lessonType) => Update("UPDATE studio.lesson_types SET name = @name WHERE id = @id",
+    public async Task<IReadOnlyList<LessonType>> GetLessonTypesAsync() => await QueryAsync(LessonTypesSql, ReadLessonType);
+    public Task<LessonType> AddLessonTypeAsync(string name) => SingleAsync("INSERT INTO studio.lesson_types (name) VALUES (@name) RETURNING id, name",
+        ReadLessonType, ("name", name));
+    public Task UpdateLessonTypeAsync(LessonType lessonType) => UpdateAsync("UPDATE studio.lesson_types SET name = @name WHERE id = @id",
         ("name", lessonType.Name), ("id", lessonType.Id));
-    public void DeleteLessonType(int id) => Update("DELETE FROM studio.lesson_types WHERE id = @id", ("id", id));
-    public int CountEnrollmentsForLessonType(int lessonTypeId) => Scalar(
+    public Task DeleteLessonTypeAsync(int id) => UpdateAsync("DELETE FROM studio.lesson_types WHERE id = @id", ("id", id));
+    public Task<int> CountEnrollmentsForLessonTypeAsync(int lessonTypeId) => ScalarAsync(
         "SELECT count(*)::int FROM studio.enrollments WHERE lesson_type_id = @id", ("id", lessonTypeId));
 
-    public Catalog GetCatalog()
+    public async Task<Catalog> GetCatalogAsync()
     {
-        using var command = dataSource.CreateCommand("""
+        await using var command = dataSource.CreateCommand("""
             SELECT id, name, capacity FROM studio.rooms ORDER BY id;
             SELECT id, name, hourly_fee FROM studio.trainers ORDER BY id;
             SELECT id, name FROM studio.lesson_types ORDER BY id
             """);
-        using var reader = command.ExecuteReader();
+        await using var reader = await command.ExecuteReaderAsync();
         var rooms = new List<Room>();
-        while (reader.Read()) rooms.Add(ReadRoom(reader));
-        reader.NextResult();
+        while (await reader.ReadAsync()) rooms.Add(ReadRoom(reader));
+        await reader.NextResultAsync();
         var trainers = new List<Trainer>();
-        while (reader.Read()) trainers.Add(ReadTrainer(reader));
-        reader.NextResult();
+        while (await reader.ReadAsync()) trainers.Add(ReadTrainer(reader));
+        await reader.NextResultAsync();
         var lessons = new List<LessonType>();
-        while (reader.Read()) lessons.Add(ReadLessonType(reader));
+        while (await reader.ReadAsync()) lessons.Add(ReadLessonType(reader));
         return new Catalog(rooms, trainers, lessons);
     }
 
-    public SummaryCounts GetSummaryCounts() => Query("""
+    public Task<SummaryCounts> GetSummaryCountsAsync() => SingleAsync("""
         SELECT (SELECT count(*)::int FROM studio.rooms), (SELECT count(*)::int FROM studio.members),
                (SELECT count(*)::int FROM studio.trainers)
-        """, row => new SummaryCounts(row.GetInt32(0), row.GetInt32(1), row.GetInt32(2))).Single();
+        """, row => new SummaryCounts(row.GetInt32(0), row.GetInt32(1), row.GetInt32(2)));
 
     // Ders programı
-    public IReadOnlyList<SessionDetail> GetSessionDetails(DateOnly? from = null, DateOnly? to = null, int? roomId = null, int? id = null)
+    public async Task<IReadOnlyList<SessionDetail>> GetSessionDetailsAsync(DateOnly? from = null, DateOnly? to = null, int? roomId = null, int? id = null)
     {
         var sql = """
             SELECT s.id, s.session_date, s.start_time, s.lesson_type_id, s.room_id, s.trainer_id, l.name, r.name, t.name
@@ -164,17 +164,17 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
         if (to.HasValue) { sql += " AND s.session_date <= @to"; parameters.Add(("to", to.Value)); }
         if (roomId.HasValue) { sql += " AND s.room_id = @room"; parameters.Add(("room", roomId.Value)); }
         if (id.HasValue) { sql += " AND s.id = @id"; parameters.Add(("id", id.Value)); }
-        return Query(sql + " ORDER BY s.session_date, s.start_time, s.id",
+        return await QueryAsync(sql + " ORDER BY s.session_date, s.start_time, s.id",
             row => new SessionDetail(ReadSession(row), row.GetString(6), row.GetString(7), row.GetString(8)), parameters.ToArray());
     }
 
     // Oturumlar ve katılımları tek pakette (tek gidiş) ve tek transaction'da yazılır.
-    public void AddSessionsWithBookings(IReadOnlyList<NewSession> items)
+    public async Task AddSessionsWithBookingsAsync(IReadOnlyList<NewSession> items)
     {
         if (items.Count == 0) return;
-        using var connection = dataSource.OpenConnection();
-        using var transaction = connection.BeginTransaction();
-        using var batch = new NpgsqlBatch(connection, transaction);
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var batch = new NpgsqlBatch(connection, transaction);
         foreach (var (session, memberIds) in items)
         {
             var command = new NpgsqlBatchCommand("""
@@ -192,64 +192,63 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
             command.Parameters.AddWithValue("members", memberIds.ToArray());
             batch.BatchCommands.Add(command);
         }
-        batch.ExecuteNonQuery();
-        transaction.Commit();
+        await batch.ExecuteNonQueryAsync();
+        await transaction.CommitAsync();
     }
 
-    public IReadOnlyList<Session> GetSessions(DateOnly? date = null, int? roomId = null)
+    public async Task<IReadOnlyList<Session>> GetSessionsAsync(DateOnly? date = null, int? roomId = null)
     {
         var sql = "SELECT id, session_date, start_time, lesson_type_id, room_id, trainer_id FROM studio.sessions WHERE true";
         var parameters = new List<(string, object?)>();
         if (date.HasValue) { sql += " AND session_date = @date"; parameters.Add(("date", date.Value)); }
         if (roomId.HasValue) { sql += " AND room_id = @room"; parameters.Add(("room", roomId.Value)); }
-        return Query(sql + " ORDER BY session_date, start_time, id", ReadSession, parameters.ToArray());
+        return await QueryAsync(sql + " ORDER BY session_date, start_time, id", ReadSession, parameters.ToArray());
     }
-    public IReadOnlyList<Session> GetSessionsBetween(DateOnly from, DateOnly to) => Query(SessionsBetweenSql, ReadSession, ("from", from), ("to", to));
-    public IReadOnlyList<Session> GetSessionsForMember(int memberId) => Query("""
+    public async Task<IReadOnlyList<Session>> GetSessionsBetweenAsync(DateOnly from, DateOnly to) => await QueryAsync(SessionsBetweenSql, ReadSession, ("from", from), ("to", to));
+    public async Task<IReadOnlyList<Session>> GetSessionsForMemberAsync(int memberId) => await QueryAsync("""
         SELECT s.id, s.session_date, s.start_time, s.lesson_type_id, s.room_id, s.trainer_id
         FROM studio.sessions s JOIN studio.session_bookings b ON b.session_id = s.id
         WHERE b.member_id = @id ORDER BY s.session_date, s.start_time, s.id
         """, ReadSession, ("id", memberId));
-    public Session? GetSession(int id) => Query("""
+    public Task<Session?> GetSessionAsync(int id) => FirstOrDefaultAsync("""
         SELECT id, session_date, start_time, lesson_type_id, room_id, trainer_id
         FROM studio.sessions WHERE id = @id
-        """, ReadSession, ("id", id)).SingleOrDefault();
-    public Session AddSession(Session session) => Query("""
+        """, ReadSession, ("id", id));
+    public Task<Session> AddSessionAsync(Session session) => SingleAsync("""
         INSERT INTO studio.sessions (session_date, start_time, lesson_type_id, room_id, trainer_id)
         VALUES (@date, @time, @lesson, @room, @trainer)
         RETURNING id, session_date, start_time, lesson_type_id, room_id, trainer_id
         """, ReadSession, ("date", session.Date), ("time", session.Time), ("lesson", session.LessonTypeId),
-        ("room", session.RoomId), ("trainer", session.TrainerId)).Single();
-    public void UpdateSession(Session session) => Update("""
+        ("room", session.RoomId), ("trainer", session.TrainerId));
+    public Task UpdateSessionAsync(Session session) => UpdateAsync("""
         UPDATE studio.sessions SET session_date = @date, start_time = @time,
         lesson_type_id = @lesson, room_id = @room, trainer_id = @trainer WHERE id = @id
         """, ("date", session.Date), ("time", session.Time), ("lesson", session.LessonTypeId),
         ("room", session.RoomId), ("trainer", session.TrainerId), ("id", session.Id));
     // Oturum ve o oturumun katılım kayıtları tek transaction'da silinir; üyeler etkilenmez.
-    public void DeleteSession(int id) => InTransaction(
-        ("DELETE FROM studio.session_bookings WHERE session_id = @id", false),
-        ("DELETE FROM studio.sessions WHERE id = @id", true), id);
-    public int CountSessions(int? roomId = null, int? trainerId = null, int? lessonTypeId = null) => Scalar("""
+    public Task DeleteSessionAsync(int id) => InTransactionAsync([("DELETE FROM studio.session_bookings WHERE session_id = @id", false),
+        ("DELETE FROM studio.sessions WHERE id = @id", true)], id);
+    public Task<int> CountSessionsAsync(int? roomId = null, int? trainerId = null, int? lessonTypeId = null) => ScalarAsync("""
         SELECT count(*)::int FROM studio.sessions
         WHERE (@room::int IS NULL OR room_id = @room) AND (@trainer::int IS NULL OR trainer_id = @trainer)
           AND (@lesson::int IS NULL OR lesson_type_id = @lesson)
         """, ("room", roomId), ("trainer", trainerId), ("lesson", lessonTypeId));
 
     // Üye ve aylık aidat tutarı
-    public IReadOnlyList<Member> GetMembers() => Query("SELECT id, name, monthly_fee, phone, email FROM studio.members ORDER BY id", ReadMember);
-    public Member? GetMember(int id) => Query("SELECT id, name, monthly_fee, phone, email FROM studio.members WHERE id = @id",
-        ReadMember, ("id", id)).SingleOrDefault();
-    public Member AddMember(string name, decimal monthlyFee, string? phone, string? email) => Query("""
+    public async Task<IReadOnlyList<Member>> GetMembersAsync() => await QueryAsync("SELECT id, name, monthly_fee, phone, email FROM studio.members ORDER BY id", ReadMember);
+    public Task<Member?> GetMemberAsync(int id) => FirstOrDefaultAsync("SELECT id, name, monthly_fee, phone, email FROM studio.members WHERE id = @id",
+        ReadMember, ("id", id));
+    public Task<Member> AddMemberAsync(string name, decimal monthlyFee, string? phone, string? email) => SingleAsync("""
         INSERT INTO studio.members (name, monthly_fee, phone, email) VALUES (@name, @fee, @phone, @email)
         RETURNING id, name, monthly_fee, phone, email
-        """, ReadMember, ("name", name), ("fee", monthlyFee), ("phone", phone), ("email", email)).Single();
-    public void UpdateMember(Member member) => Update("UPDATE studio.members SET name = @name, monthly_fee = @fee, phone = @phone, email = @email WHERE id = @id",
+        """, ReadMember, ("name", name), ("fee", monthlyFee), ("phone", phone), ("email", email));
+    public Task UpdateMemberAsync(Member member) => UpdateAsync("UPDATE studio.members SET name = @name, monthly_fee = @fee, phone = @phone, email = @email WHERE id = @id",
         ("name", member.Name), ("fee", member.MonthlyFee), ("phone", member.Phone), ("email", member.Email), ("id", member.Id));
-    public void UpdateMonthlyFee(int id, decimal amount) => Update("UPDATE studio.members SET monthly_fee = @amount WHERE id = @id",
+    public Task UpdateMonthlyFeeAsync(int id, decimal amount) => UpdateAsync("UPDATE studio.members SET monthly_fee = @amount WHERE id = @id",
         ("amount", amount), ("id", id));
     // WHERE id = @id: aynı adı taşıyan diğer üyeye dokunulmaz. Bağlı kayıtlar önce silinir.
     // Ödenmiş aidatlar üye bilgisi olmadan arşive kopyalanır; geçmiş tahsilat raporu azalmaz.
-    public void DeleteMember(int id) => InTransaction([
+    public Task DeleteMemberAsync(int id) => InTransactionAsync([
         ("INSERT INTO studio.archived_payments (period, amount, paid_at) SELECT period, amount, paid_at FROM studio.membership_dues WHERE member_id = @id AND is_paid", false),
         ("DELETE FROM studio.session_bookings WHERE member_id = @id", false),
         ("DELETE FROM studio.enrollments WHERE member_id = @id", false),
@@ -257,82 +256,82 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
         ("DELETE FROM studio.members WHERE id = @id", true)], id);
 
     // Üye ders türü kayıtları
-    public IReadOnlyList<Enrollment> GetEnrollments(int memberId) => Query("""
+    public async Task<IReadOnlyList<Enrollment>> GetEnrollmentsAsync(int memberId) => await QueryAsync("""
         SELECT member_id, lesson_type_id FROM studio.enrollments WHERE member_id = @id ORDER BY lesson_type_id
         """, row => new Enrollment(row.GetInt32(0), row.GetInt32(1)), ("id", memberId));
 
-    public IReadOnlyList<int> GetEnrolledMemberIds(int lessonTypeId) => Query(
+    public async Task<IReadOnlyList<int>> GetEnrolledMemberIdsAsync(int lessonTypeId) => await QueryAsync(
         "SELECT member_id FROM studio.enrollments WHERE lesson_type_id = @id", row => row.GetInt32(0), ("id", lessonTypeId));
 
-    public void ReplaceEnrollments(int memberId, IReadOnlyList<int> lessonTypeIds)
+    public async Task ReplaceEnrollmentsAsync(int memberId, IReadOnlyList<int> lessonTypeIds)
     {
-        using var connection = dataSource.OpenConnection();
-        using var transaction = connection.BeginTransaction();
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
         // Aynı üyenin iki eşzamanlı değişikliği birbirinin derslerini karıştırmaz.
-        using var memberLock = new NpgsqlCommand("SELECT id FROM studio.members WHERE id = @id FOR UPDATE", connection, transaction);
+        await using var memberLock = new NpgsqlCommand("SELECT id FROM studio.members WHERE id = @id FOR UPDATE", connection, transaction);
         memberLock.Parameters.AddWithValue("id", memberId);
-        if (memberLock.ExecuteScalar() is null) throw new KeyNotFoundException("Üye bulunamadı.");
-        using var delete = new NpgsqlCommand("DELETE FROM studio.enrollments WHERE member_id = @id", connection, transaction);
+        if (await memberLock.ExecuteScalarAsync() is null) throw new KeyNotFoundException("Üye bulunamadı.");
+        await using var delete = new NpgsqlCommand("DELETE FROM studio.enrollments WHERE member_id = @id", connection, transaction);
         delete.Parameters.AddWithValue("id", memberId);
-        delete.ExecuteNonQuery();
+        await delete.ExecuteNonQueryAsync();
         foreach (var lessonId in lessonTypeIds)
         {
-            using var insert = new NpgsqlCommand("INSERT INTO studio.enrollments (member_id, lesson_type_id) VALUES (@member, @lesson)", connection, transaction);
+            await using var insert = new NpgsqlCommand("INSERT INTO studio.enrollments (member_id, lesson_type_id) VALUES (@member, @lesson)", connection, transaction);
             insert.Parameters.AddWithValue("member", memberId);
             insert.Parameters.AddWithValue("lesson", lessonId);
-            insert.ExecuteNonQuery();
+            await insert.ExecuteNonQueryAsync();
         }
-        transaction.Commit();
+        await transaction.CommitAsync();
     }
 
     // Üye–oturum katılım kayıtları
-    public IReadOnlyList<SessionBooking> GetBookingsForMember(int memberId) => Query(
+    public async Task<IReadOnlyList<SessionBooking>> GetBookingsForMemberAsync(int memberId) => await QueryAsync(
         "SELECT session_id, member_id, attended FROM studio.session_bookings WHERE member_id = @id",
         ReadBooking, ("id", memberId));
-    public IReadOnlyList<SessionBooking> GetBookingsForSession(int sessionId) => Query(
+    public async Task<IReadOnlyList<SessionBooking>> GetBookingsForSessionAsync(int sessionId) => await QueryAsync(
         "SELECT session_id, member_id, attended FROM studio.session_bookings WHERE session_id = @id ORDER BY member_id",
         ReadBooking, ("id", sessionId));
-    public void AddBooking(SessionBooking booking) => Update(
+    public Task AddBookingAsync(SessionBooking booking) => UpdateAsync(
         "INSERT INTO studio.session_bookings (session_id, member_id) VALUES (@session, @member)",
         ("session", booking.SessionId), ("member", booking.MemberId));
     // Yalnızca bu üye–oturum satırı silinir; üye ve oturum kayıtları korunur.
-    public void DeleteBooking(int sessionId, int memberId) => Update(
+    public Task DeleteBookingAsync(int sessionId, int memberId) => UpdateAsync(
         "DELETE FROM studio.session_bookings WHERE session_id = @session AND member_id = @member",
         ("session", sessionId), ("member", memberId));
 
-    public void SetAttendance(int sessionId, int memberId, bool? attended) => Update(
+    public Task SetAttendanceAsync(int sessionId, int memberId, bool? attended) => UpdateAsync(
         "UPDATE studio.session_bookings SET attended = @attended WHERE session_id = @session AND member_id = @member",
         ("attended", attended), ("session", sessionId), ("member", memberId));
     // Tarih aralığındaki oturumların katılım kayıtları tek sorguda okunur.
-    public IReadOnlyList<SessionBooking> GetBookingsBetween(DateOnly from, DateOnly to) => Query(BookingsBetweenSql, ReadBooking, ("from", from), ("to", to));
+    public async Task<IReadOnlyList<SessionBooking>> GetBookingsBetweenAsync(DateOnly from, DateOnly to) => await QueryAsync(BookingsBetweenSql, ReadBooking, ("from", from), ("to", to));
 
     // Aylık ödeme kayıtları
-    public MembershipDue? GetDue(int memberId, string period) => Query("""
+    public Task<MembershipDue?> GetDueAsync(int memberId, string period) => FirstOrDefaultAsync("""
         SELECT member_id, period, amount, is_paid, paid_at FROM studio.membership_dues
         WHERE member_id = @id AND period = @period
         """, row => new MembershipDue(row.GetInt32(0), row.GetString(1), row.GetDecimal(2), row.GetBoolean(3),
             row.IsDBNull(4) ? null : row.GetFieldValue<DateOnly>(4)),
-        ("id", memberId), ("period", period)).SingleOrDefault();
-    public void SaveDue(MembershipDue due) => Update("""
+        ("id", memberId), ("period", period));
+    public Task SaveDueAsync(MembershipDue due) => UpdateAsync("""
         INSERT INTO studio.membership_dues (member_id, period, amount, is_paid, paid_at)
         VALUES (@id, @period, @amount, @paid, @paidAt)
         ON CONFLICT (member_id, period) DO UPDATE
         SET amount = EXCLUDED.amount, is_paid = EXCLUDED.is_paid, paid_at = EXCLUDED.paid_at
         """, ("id", due.MemberId), ("period", due.Period), ("amount", due.Amount), ("paid", due.IsPaid), ("paidAt", due.PaidAt));
     // Eksik aidatlar tek sorguda eklenir; var olan kayıtlar değişmez.
-    public int AddMissingDues(string period)
+    public async Task<int> AddMissingDuesAsync(string period)
     {
-        using var command = CreateCommand("""
+        await using var command = CreateCommand("""
             INSERT INTO studio.membership_dues (member_id, period, amount, is_paid)
             SELECT id, @period, monthly_fee, false FROM studio.members WHERE monthly_fee > 0
             ON CONFLICT (member_id, period) DO NOTHING
             """, [("period", period)]);
-        return command.ExecuteNonQuery();
+        return await command.ExecuteNonQueryAsync();
     }
-    public void DeleteDue(int memberId, string period) => Update(
+    public Task DeleteDueAsync(int memberId, string period) => UpdateAsync(
         "DELETE FROM studio.membership_dues WHERE member_id = @id AND period = @period",
         ("id", memberId), ("period", period));
-    public IReadOnlyList<DueRecord> GetDues(string? period, int? memberId, bool? isPaid) => Query("""
+    public async Task<IReadOnlyList<DueRecord>> GetDuesAsync(string? period, int? memberId, bool? isPaid) => await QueryAsync("""
         SELECT d.member_id, m.name, d.period, d.amount, d.is_paid, d.paid_at
         FROM studio.membership_dues d JOIN studio.members m ON m.id = d.member_id
         WHERE (@period::text IS NULL OR d.period = @period) AND (@member::int IS NULL OR d.member_id = @member)
@@ -343,79 +342,101 @@ public class PostgresStudioRepository(NpgsqlDataSource dataSource) : IStudioRepo
         ("period", period), ("member", memberId), ("paid", isPaid));
 
     // Rapor: SUM ve COUNT veritabanında çalışır; API'ye yalnızca dört sayı gelir.
-    public CollectionTotals GetCollectionTotals(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods) => Query(CollectionTotalsSql, ReadTotals,
-        ("from", from), ("to", to), ("periods", pendingPeriods.ToArray())).Single();
-    public IReadOnlyList<DailyCollection> GetDailyCollections(DateOnly from, DateOnly to) => Query(DailyCollectionsSql, ReadDaily, ("from", from), ("to", to));
+    public Task<CollectionTotals> GetCollectionTotalsAsync(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods) => SingleAsync(CollectionTotalsSql, ReadTotals,
+        ("from", from), ("to", to), ("periods", pendingPeriods.ToArray()));
+    public async Task<IReadOnlyList<DailyCollection>> GetDailyCollectionsAsync(DateOnly from, DateOnly to) => await QueryAsync(DailyCollectionsSql, ReadDaily, ("from", from), ("to", to));
 
     // [Armanio] Rapor ekranları: sorgular tek pakette gider; uzak veritabanında her ek gidiş ~0,35 sn tutar.
-    public OccupancyData GetOccupancyData(DateOnly from, DateOnly to)
+    public async Task<OccupancyData> GetOccupancyDataAsync(DateOnly from, DateOnly to)
     {
-        using var command = CreateCommand($"{SessionsBetweenSql};\n{BookingsBetweenSql};\n{RoomsSql};\n{LessonTypesSql}",
+        await using var command = CreateCommand($"{SessionsBetweenSql};\n{BookingsBetweenSql};\n{RoomsSql};\n{LessonTypesSql}",
             [("from", from), ("to", to)]);
-        using var reader = command.ExecuteReader();
-        var sessions = ReadAll(reader, ReadSession);
-        var bookings = ReadAll(reader, ReadBooking);
-        var rooms = ReadAll(reader, ReadRoom);
-        return new OccupancyData(sessions, bookings, rooms, ReadAll(reader, ReadLessonType));
+        await using var reader = await command.ExecuteReaderAsync();
+        var sessions = await ReadAllAsync(reader, ReadSession);
+        var bookings = await ReadAllAsync(reader, ReadBooking);
+        var rooms = await ReadAllAsync(reader, ReadRoom);
+        return new OccupancyData(sessions, bookings, rooms, await ReadAllAsync(reader, ReadLessonType));
     }
-    public PayoutData GetPayoutData(DateOnly from, DateOnly to)
+    public async Task<PayoutData> GetPayoutDataAsync(DateOnly from, DateOnly to)
     {
-        using var command = CreateCommand($"{SessionsBetweenSql};\n{TrainerFeesSql};\n{TrainersSql}", [("from", from), ("to", to)]);
-        using var reader = command.ExecuteReader();
-        var sessions = ReadAll(reader, ReadSession);
-        var fees = ReadAll(reader, ReadFee);
-        return new PayoutData(sessions, fees, ReadAll(reader, ReadTrainer));
+        await using var command = CreateCommand($"{SessionsBetweenSql};\n{TrainerFeesSql};\n{TrainersSql}", [("from", from), ("to", to)]);
+        await using var reader = await command.ExecuteReaderAsync();
+        var sessions = await ReadAllAsync(reader, ReadSession);
+        var fees = await ReadAllAsync(reader, ReadFee);
+        return new PayoutData(sessions, fees, await ReadAllAsync(reader, ReadTrainer));
     }
-    public CollectionData GetCollectionData(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods)
+    public async Task<CollectionData> GetCollectionDataAsync(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods)
     {
-        using var command = CreateCommand($"{CollectionTotalsSql};\n{DailyCollectionsSql}",
+        await using var command = CreateCommand($"{CollectionTotalsSql};\n{DailyCollectionsSql}",
             [("from", from), ("to", to), ("periods", pendingPeriods.ToArray())]);
-        using var reader = command.ExecuteReader();
-        var totals = ReadAll(reader, ReadTotals).Single();
-        return new CollectionData(totals, ReadAll(reader, ReadDaily));
+        await using var reader = await command.ExecuteReaderAsync();
+        var totals = (await ReadAllAsync(reader, ReadTotals)).Single();
+        return new CollectionData(totals, await ReadAllAsync(reader, ReadDaily));
     }
+
+    // [Armanio] Bekleme listesi. 07 SQL'i çalıştırılmadıysa API yine açılır, yalnızca liste kapalı kalır.
+    public bool HasWaitlist { get; private set; }
+    public async Task<IReadOnlyList<int>> GetWaitlistAsync(int sessionId) => HasWaitlist
+        ? await QueryAsync("SELECT member_id FROM studio.session_waitlist WHERE session_id = @id ORDER BY added_at, member_id",
+            row => row.GetInt32(0), ("id", sessionId))
+        : [];
+    public Task AddToWaitlistAsync(int sessionId, int memberId) => ExecuteAsync(
+        "INSERT INTO studio.session_waitlist (session_id, member_id) VALUES (@session, @member)",
+        ("session", sessionId), ("member", memberId));
+    public Task RemoveFromWaitlistAsync(int sessionId, int memberId) => HasWaitlist
+        ? ExecuteAsync("DELETE FROM studio.session_waitlist WHERE session_id = @session AND member_id = @member",
+            ("session", sessionId), ("member", memberId))
+        : Task.CompletedTask;
 
     // Sıradaki sonuç kümesini okuyup okuyucuyu bir sonrakine geçirir.
-    private static List<T> ReadAll<T>(NpgsqlDataReader reader, Func<NpgsqlDataReader, T> map)
+    private static async Task<List<T>> ReadAllAsync<T>(NpgsqlDataReader reader, Func<NpgsqlDataReader, T> map)
     {
         var results = new List<T>();
-        while (reader.Read()) results.Add(map(reader));
-        reader.NextResult();
+        while (await reader.ReadAsync()) results.Add(map(reader));
+        await reader.NextResultAsync();
         return results;
     }
 
-    private List<T> Query<T>(string sql, Func<NpgsqlDataReader, T> map, params (string Name, object? Value)[] parameters)
+    private async Task<List<T>> QueryAsync<T>(string sql, Func<NpgsqlDataReader, T> map, params (string Name, object? Value)[] parameters)
     {
-        using var command = CreateCommand(sql, parameters);
-        using var reader = command.ExecuteReader();
+        await using var command = CreateCommand(sql, parameters);
+        await using var reader = await command.ExecuteReaderAsync();
         var results = new List<T>();
-        while (reader.Read()) results.Add(map(reader));
+        while (await reader.ReadAsync()) results.Add(map(reader));
         return results;
     }
-    private int Scalar(string sql, params (string Name, object? Value)[] parameters)
+    private async Task<T?> FirstOrDefaultAsync<T>(string sql, Func<NpgsqlDataReader, T> map, params (string Name, object? Value)[] parameters)
+        where T : class => (await QueryAsync(sql, map, parameters)).SingleOrDefault();
+    private async Task<T> SingleAsync<T>(string sql, Func<NpgsqlDataReader, T> map, params (string Name, object? Value)[] parameters)
+        => (await QueryAsync(sql, map, parameters)).Single();
+    private async Task<int> ScalarAsync(string sql, params (string Name, object? Value)[] parameters)
     {
-        using var command = CreateCommand(sql, parameters);
-        return (int)command.ExecuteScalar()!;
+        await using var command = CreateCommand(sql, parameters);
+        return (int)(await command.ExecuteScalarAsync())!;
     }
-    private void Update(string sql, params (string Name, object? Value)[] parameters)
+    private async Task ExecuteAsync(string sql, params (string Name, object? Value)[] parameters)
     {
-        using var command = CreateCommand(sql, parameters);
-        if (command.ExecuteNonQuery() == 0) throw new KeyNotFoundException("Kayıt bulunamadı.");
+        await using var command = CreateCommand(sql, parameters);
+        await command.ExecuteNonQueryAsync();
+    }
+    private async Task UpdateAsync(string sql, params (string Name, object? Value)[] parameters)
+    {
+        await using var command = CreateCommand(sql, parameters);
+        if (await command.ExecuteNonQueryAsync() == 0) throw new KeyNotFoundException("Kayıt bulunamadı.");
     }
     // Birden çok DELETE'i tek transaction'da çalıştırır; ana kayıt yoksa hepsi geri alınır.
-    private void InTransaction((string Sql, bool MustAffect)[] steps, int id)
+    private async Task InTransactionAsync((string Sql, bool MustAffect)[] steps, int id)
     {
-        using var connection = dataSource.OpenConnection();
-        using var transaction = connection.BeginTransaction();
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
         foreach (var (sql, mustAffect) in steps)
         {
-            using var command = new NpgsqlCommand(sql, connection, transaction);
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
             command.Parameters.AddWithValue("id", id);
-            if (command.ExecuteNonQuery() == 0 && mustAffect) throw new KeyNotFoundException("Kayıt bulunamadı.");
+            if (await command.ExecuteNonQueryAsync() == 0 && mustAffect) throw new KeyNotFoundException("Kayıt bulunamadı.");
         }
-        transaction.Commit();
+        await transaction.CommitAsync();
     }
-    private void InTransaction((string Sql, bool MustAffect) a, (string Sql, bool MustAffect) b, int id) => InTransaction([a, b], id);
     private NpgsqlCommand CreateCommand(string sql, (string Name, object? Value)[] parameters)
     {
         var command = dataSource.CreateCommand(sql);

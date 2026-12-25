@@ -15,28 +15,28 @@ public class MembersController(
     [HttpGet("getMembers")]
     [EndpointSummary("Üyeleri listeler")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult<IReadOnlyList<MemberDto>> GetMembers()
+    public async Task<ActionResult<IReadOnlyList<MemberDto>>> GetMembers()
     {
         // Listeyi MemberService'ten alıp 200 OK ile arayüze döndürür.
-        return Ok(members.GetMembers());
+        return Ok(await members.GetMembersAsync());
     }
 
     [HttpGet("getMemberById/{id:int}")]
     [EndpointSummary("Tek üyeyi getirir")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<MemberDto> GetById(int id)
+    public async Task<ActionResult<MemberDto>> GetById(int id)
     {
-        return Ok(members.GetById(id));
+        return Ok(await members.GetByIdAsync(id));
     }
 
     [HttpPost("createMember")]
     [EndpointSummary("Yeni üye ekler")]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<MemberDto> Create(MemberRequest request)
+    public async Task<ActionResult<MemberDto>> Create(MemberRequest request)
     {
-        var member = members.Create(request);
+        var member = await members.CreateAsync(request);
         return CreatedAtAction(nameof(GetById), new { id = member.Id }, member);
     }
 
@@ -45,9 +45,9 @@ public class MembersController(
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<MemberDto> Update(int id, MemberRequest request)
+    public async Task<ActionResult<MemberDto>> Update(int id, MemberRequest request)
     {
-        return Ok(members.Update(id, request));
+        return Ok(await members.UpdateAsync(id, request));
     }
 
     // [Armanio] Seçilen kimlikteki üyeyi siler. Aynı adlı başka üye etkilenmez.
@@ -55,9 +55,9 @@ public class MembersController(
     [EndpointSummary("Üyeyi ve bağlı kayıtlarını siler")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public IActionResult Delete(int id)
+    public async Task<IActionResult> Delete(int id)
     {
-        members.Delete(id);
+        await members.DeleteAsync(id);
         return NoContent();
     }
 
@@ -65,9 +65,9 @@ public class MembersController(
     [EndpointSummary("Üyenin ders türlerini getirir")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<MemberLessonsDto> GetLessons(int id)
+    public async Task<ActionResult<MemberLessonsDto>> GetLessons(int id)
     {
-        return Ok(lessons.GetLessons(id));
+        return Ok(await lessons.GetLessonsAsync(id));
     }
 
     [HttpPut("updateMemberLessons/{id:int}")]
@@ -76,18 +76,18 @@ public class MembersController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public ActionResult<MemberLessonsDto> UpdateLessons(int id, MemberLessonsRequest request)
+    public async Task<ActionResult<MemberLessonsDto>> UpdateLessons(int id, MemberLessonsRequest request)
     {
-        return Ok(lessons.UpdateLessons(id, request));
+        return Ok(await lessons.UpdateLessonsAsync(id, request));
     }
 
     [HttpGet("getMemberMonthlyFee/{id:int}")]
     [EndpointSummary("Üyenin aylık aidat tutarını getirir")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<MonthlyFeeDto> GetMonthlyFee(int id)
+    public async Task<ActionResult<MonthlyFeeDto>> GetMonthlyFee(int id)
     {
-        return Ok(fees.GetMonthlyFee(id));
+        return Ok(await fees.GetMonthlyFeeAsync(id));
     }
 
     [HttpPut("updateMemberMonthlyFee/{id:int}")]
@@ -95,9 +95,9 @@ public class MembersController(
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<MonthlyFeeDto> UpdateMonthlyFee(int id, MonthlyFeeRequest request)
+    public async Task<ActionResult<MonthlyFeeDto>> UpdateMonthlyFee(int id, MonthlyFeeRequest request)
     {
-        return Ok(fees.UpdateMonthlyFee(id, request));
+        return Ok(await fees.UpdateMonthlyFeeAsync(id, request));
     }
 
     [HttpGet("getMemberDue/{id:int}/{period}")]
@@ -105,9 +105,9 @@ public class MembersController(
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<MembershipDueDto> GetDue(int id, string period)
+    public async Task<ActionResult<MembershipDueDto>> GetDue(int id, string period)
     {
-        return Ok(fees.GetDue(id, period));
+        return Ok(await fees.GetDueAsync(id, period));
     }
 
     [HttpPut("updateMemberDue/{id:int}/{period}")]
@@ -115,9 +115,9 @@ public class MembersController(
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<MembershipDueDto> UpdateDue(int id, string period, MembershipDueRequest request)
+    public async Task<ActionResult<MembershipDueDto>> UpdateDue(int id, string period, MembershipDueRequest request)
     {
-        return Ok(fees.UpdateDue(id, period, request));
+        return Ok(await fees.UpdateDueAsync(id, period, request));
     }
 
     // [Armanio] Hatalı aidat kaydını siler.
@@ -126,9 +126,9 @@ public class MembersController(
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public IActionResult DeleteDue(int id, string period)
+    public async Task<IActionResult> DeleteDue(int id, string period)
     {
-        fees.DeleteDue(id, period);
+        await fees.DeleteDueAsync(id, period);
         return NoContent();
     }
 
@@ -137,7 +137,7 @@ public class MembersController(
     [EndpointSummary("Üyenin katıldığı oturumları listeler")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<IReadOnlyList<MemberSessionDto>> GetSessions(int id) => Ok(lessons.GetSessions(id));
+    public async Task<ActionResult<IReadOnlyList<MemberSessionDto>>> GetSessions(int id) => Ok(await lessons.GetSessionsAsync(id));
 
     [HttpPost("createMemberSession/{id:int}")]
     [EndpointSummary("Üyeyi oturuma ekler; zaten kayıtlıysa veya saat çakışırsa 409 döner")]
@@ -145,9 +145,9 @@ public class MembersController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public ActionResult<IReadOnlyList<MemberSessionDto>> AddSession(int id, MemberSessionRequest request)
+    public async Task<ActionResult<IReadOnlyList<MemberSessionDto>>> AddSession(int id, MemberSessionRequest request)
     {
-        var result = lessons.AddSession(id, request);
+        var result = await lessons.AddSessionAsync(id, request);
         return CreatedAtAction(nameof(GetSessions), new { id }, result);
     }
 
@@ -156,9 +156,9 @@ public class MembersController(
     [EndpointSummary("Üyeyi oturumdan çıkarır")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public IActionResult RemoveSession(int id, int sessionId)
+    public async Task<IActionResult> RemoveSession(int id, int sessionId)
     {
-        lessons.RemoveSession(id, sessionId);
+        await lessons.RemoveSessionAsync(id, sessionId);
         return NoContent();
     }
 }

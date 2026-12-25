@@ -12,9 +12,9 @@ public class SessionsController(SessionService service) : ControllerBase
     [HttpGet("getTodaySessions")]
     [EndpointSummary("Bugünün oturumlarını listeler")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult<IReadOnlyList<TodaySessionDto>> GetToday()
+    public async Task<ActionResult<IReadOnlyList<TodaySessionDto>>> GetToday()
     {
-        return Ok(service.GetToday());
+        return Ok(await service.GetTodayAsync());
     }
 
     [HttpGet("getSessions")]
@@ -22,23 +22,23 @@ public class SessionsController(SessionService service) : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<IReadOnlyList<SessionDto>> GetSessions([FromQuery] DateOnly? date, [FromQuery] int? roomId)
-        => Ok(service.GetSessions(date, roomId));
+    public async Task<ActionResult<IReadOnlyList<SessionDto>>> GetSessions([FromQuery] DateOnly? date, [FromQuery] int? roomId)
+        => Ok(await service.GetSessionsAsync(date, roomId));
 
     // [Armanio] Haftalık takvim: date verilmezse bu hafta (Pazartesi–Pazar).
     [HttpGet("getWeeklySessions")]
     [EndpointSummary("Haftalık programı getirir; tarih verilmezse bu hafta")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<WeeklySessionsDto> GetWeek([FromQuery] DateOnly? date) => Ok(service.GetWeek(date));
+    public async Task<ActionResult<WeeklySessionsDto>> GetWeek([FromQuery] DateOnly? date) => Ok(await service.GetWeekAsync(date));
 
     [HttpGet("getSessionById/{id:int}")]
     [EndpointSummary("Tek oturumu getirir")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<SessionDto> GetById(int id)
+    public async Task<ActionResult<SessionDto>> GetById(int id)
     {
-        return Ok(service.GetById(id));
+        return Ok(await service.GetByIdAsync(id));
     }
 
     [HttpPost("createSession")]
@@ -46,9 +46,9 @@ public class SessionsController(SessionService service) : ControllerBase
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public ActionResult<SessionDto> Create(SessionRequest request)
+    public async Task<ActionResult<SessionDto>> Create(SessionRequest request)
     {
-        var session = service.Create(request);
+        var session = await service.CreateAsync(request);
         // 201 yanıtının Location başlığı, yeni oturumun okunabileceği adresi gösterir.
         return CreatedAtAction(nameof(GetById), new { id = session.Id }, session);
     }
@@ -58,7 +58,7 @@ public class SessionsController(SessionService service) : ControllerBase
     [EndpointSummary("Bir haftanın programını başka haftaya kopyalar; çakışanları atlar")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<CopyWeekDto> CopyWeek(CopyWeekRequest request) => Ok(service.CopyWeek(request));
+    public async Task<ActionResult<CopyWeekDto>> CopyWeek(CopyWeekRequest request) => Ok(await service.CopyWeekAsync(request));
 
     [HttpPut("updateSession/{id:int}")]
     [EndpointSummary("Oturumu değiştirir; çakışma varsa 409 döner")]
@@ -66,9 +66,9 @@ public class SessionsController(SessionService service) : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public ActionResult<SessionDto> Update(int id, SessionRequest request)
+    public async Task<ActionResult<SessionDto>> Update(int id, SessionRequest request)
     {
-        return Ok(service.Update(id, request));
+        return Ok(await service.UpdateAsync(id, request));
     }
 
     // [Armanio] Oturumu ve ona bağlı katılım kayıtlarını siler; üyeler silinmez.
@@ -76,9 +76,9 @@ public class SessionsController(SessionService service) : ControllerBase
     [EndpointSummary("Oturumu ve katılım kayıtlarını siler")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public IActionResult Delete(int id)
+    public async Task<IActionResult> Delete(int id)
     {
-        service.Delete(id);
+        await service.DeleteAsync(id);
         return NoContent();
     }
 }

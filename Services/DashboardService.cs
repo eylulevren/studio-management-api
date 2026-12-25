@@ -6,10 +6,10 @@ namespace StudioManagement.Services;
 // Kartlardaki sayıları sabit yazmak yerine o anki kayıtlardan hesaplar.
 public class DashboardService(IStudioRepository repository)
 {
-    public DashboardSummaryDto GetSummary()
+    public async Task<DashboardSummaryDto> GetSummaryAsync()
     {
         // [Armanio] Listeler indirilmez; üç sayı tek sorguda sayılır.
-        var counts = repository.GetSummaryCounts();
+        var counts = await repository.GetSummaryCountsAsync();
         return new DashboardSummaryDto(counts.Rooms, counts.Members, counts.Trainers);
     }
 }

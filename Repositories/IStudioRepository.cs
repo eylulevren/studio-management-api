@@ -14,81 +14,87 @@ public interface IStudioRepository
 {
     // [Armanio] Rapor ekranlarının ihtiyaç duyduğu listeler birlikte istenir. PostgreSQL bunları tek gidişte okur;
     // bellek deposu aşağıdaki hazır gövdeleri kullanır.
-    OccupancyData GetOccupancyData(DateOnly from, DateOnly to) =>
-        new(GetSessionsBetween(from, to), GetBookingsBetween(from, to), GetRooms(), GetLessonTypes());
-    PayoutData GetPayoutData(DateOnly from, DateOnly to) =>
-        new(GetSessionsBetween(from, to), GetTrainerFees(), GetTrainers());
-    CollectionData GetCollectionData(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods) =>
-        new(GetCollectionTotals(from, to, pendingPeriods), GetDailyCollections(from, to));
+    async Task<OccupancyData> GetOccupancyDataAsync(DateOnly from, DateOnly to) =>
+        new(await GetSessionsBetweenAsync(from, to), await GetBookingsBetweenAsync(from, to), await GetRoomsAsync(), await GetLessonTypesAsync());
+    async Task<PayoutData> GetPayoutDataAsync(DateOnly from, DateOnly to) =>
+        new(await GetSessionsBetweenAsync(from, to), await GetTrainerFeesAsync(), await GetTrainersAsync());
+    async Task<CollectionData> GetCollectionDataAsync(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods) =>
+        new(await GetCollectionTotalsAsync(from, to, pendingPeriods), await GetDailyCollectionsAsync(from, to));
 
     // Salon
-    IReadOnlyList<Room> GetRooms();
-    Room AddRoom(string name, int? capacity);        // [Armanio]
-    void UpdateRoom(Room room);                      // [Armanio]
-    void DeleteRoom(int id);                         // [Armanio]
+    Task<IReadOnlyList<Room>> GetRoomsAsync();
+    Task<Room> AddRoomAsync(string name, int? capacity);        // [Armanio]
+    Task UpdateRoomAsync(Room room);                      // [Armanio]
+    Task DeleteRoomAsync(int id);                         // [Armanio]
 
     // Eğitmen
-    IReadOnlyList<Trainer> GetTrainers();
-    Trainer? GetTrainer(int id);
-    IReadOnlyList<TrainerFee> GetTrainerFees();      // [Armanio] ücret geçmişi
-    Trainer AddTrainer(string name, decimal hourlyFee, DateOnly feeFrom); // [Armanio]
-    void UpdateTrainer(Trainer trainer, DateOnly feeFrom); // ücret feeFrom gününden itibaren geçerli olur
-    void DeleteTrainer(int id);                      // [Armanio]
+    Task<IReadOnlyList<Trainer>> GetTrainersAsync();
+    Task<Trainer?> GetTrainerAsync(int id);
+    Task<IReadOnlyList<TrainerFee>> GetTrainerFeesAsync();      // [Armanio] ücret geçmişi
+    Task<Trainer> AddTrainerAsync(string name, decimal hourlyFee, DateOnly feeFrom); // [Armanio]
+    Task UpdateTrainerAsync(Trainer trainer, DateOnly feeFrom); // ücret feeFrom gününden itibaren geçerli olur
+    Task DeleteTrainerAsync(int id);                      // [Armanio]
 
     // Ders türü
-    IReadOnlyList<LessonType> GetLessonTypes();
-    LessonType AddLessonType(string name);           // [Armanio]
-    void UpdateLessonType(LessonType lessonType);    // [Armanio]
-    void DeleteLessonType(int id);                   // [Armanio]
-    int CountEnrollmentsForLessonType(int lessonTypeId); // [Armanio]
+    Task<IReadOnlyList<LessonType>> GetLessonTypesAsync();
+    Task<LessonType> AddLessonTypeAsync(string name);           // [Armanio]
+    Task UpdateLessonTypeAsync(LessonType lessonType);    // [Armanio]
+    Task DeleteLessonTypeAsync(int id);                   // [Armanio]
+    Task<int> CountEnrollmentsForLessonTypeAsync(int lessonTypeId); // [Armanio]
 
     // [Armanio] Üç listeyi ve özet sayıları veritabanına tek gidişte okur.
-    Catalog GetCatalog();
-    SummaryCounts GetSummaryCounts();
+    Task<Catalog> GetCatalogAsync();
+    Task<SummaryCounts> GetSummaryCountsAsync();
 
     // Ders programı
     // [Armanio] Oturumlar ders, salon ve eğitmen adlarıyla birlikte tek sorguda gelir.
-    IReadOnlyList<SessionDetail> GetSessionDetails(DateOnly? from = null, DateOnly? to = null, int? roomId = null, int? id = null);
-    void AddSessionsWithBookings(IReadOnlyList<NewSession> items); // [Armanio] ya hepsi eklenir ya hiçbiri
-    IReadOnlyList<Session> GetSessions(DateOnly? date = null, int? roomId = null);
-    IReadOnlyList<Session> GetSessionsBetween(DateOnly from, DateOnly to); // [Armanio] haftalık takvim
-    IReadOnlyList<Session> GetSessionsForMember(int memberId); // [Armanio] üyenin katıldığı oturumlar tek sorguda
-    Session? GetSession(int id);
-    Session AddSession(Session session);
-    void UpdateSession(Session session);
-    void DeleteSession(int id);                      // [Armanio] oturumun katılım kayıtlarıyla birlikte
-    int CountSessions(int? roomId = null, int? trainerId = null, int? lessonTypeId = null); // [Armanio]
+    Task<IReadOnlyList<SessionDetail>> GetSessionDetailsAsync(DateOnly? from = null, DateOnly? to = null, int? roomId = null, int? id = null);
+    Task AddSessionsWithBookingsAsync(IReadOnlyList<NewSession> items); // [Armanio] ya hepsi eklenir ya hiçbiri
+    Task<IReadOnlyList<Session>> GetSessionsAsync(DateOnly? date = null, int? roomId = null);
+    Task<IReadOnlyList<Session>> GetSessionsBetweenAsync(DateOnly from, DateOnly to); // [Armanio] haftalık takvim
+    Task<IReadOnlyList<Session>> GetSessionsForMemberAsync(int memberId); // [Armanio] üyenin katıldığı oturumlar tek sorguda
+    Task<Session?> GetSessionAsync(int id);
+    Task<Session> AddSessionAsync(Session session);
+    Task UpdateSessionAsync(Session session);
+    Task DeleteSessionAsync(int id);                      // [Armanio] oturumun katılım kayıtlarıyla birlikte
+    Task<int> CountSessionsAsync(int? roomId = null, int? trainerId = null, int? lessonTypeId = null); // [Armanio]
 
     // Üye ve aylık aidat tutarı
-    IReadOnlyList<Member> GetMembers();
-    Member? GetMember(int id);
-    Member AddMember(string name, decimal monthlyFee, string? phone, string? email);
-    void UpdateMember(Member member);
-    void UpdateMonthlyFee(int id, decimal amount);
-    void DeleteMember(int id);                       // [Armanio] yalnızca bu kimlikteki üye; ödenmiş aidatları adsız arşivlenir
+    Task<IReadOnlyList<Member>> GetMembersAsync();
+    Task<Member?> GetMemberAsync(int id);
+    Task<Member> AddMemberAsync(string name, decimal monthlyFee, string? phone, string? email);
+    Task UpdateMemberAsync(Member member);
+    Task UpdateMonthlyFeeAsync(int id, decimal amount);
+    Task DeleteMemberAsync(int id);                       // [Armanio] yalnızca bu kimlikteki üye; ödenmiş aidatları adsız arşivlenir
 
     // Üye ders türü kayıtları
-    IReadOnlyList<Enrollment> GetEnrollments(int memberId);
-    IReadOnlyList<int> GetEnrolledMemberIds(int lessonTypeId); // [Armanio]
-    void ReplaceEnrollments(int memberId, IReadOnlyList<int> lessonTypeIds);
+    Task<IReadOnlyList<Enrollment>> GetEnrollmentsAsync(int memberId);
+    Task<IReadOnlyList<int>> GetEnrolledMemberIdsAsync(int lessonTypeId); // [Armanio]
+    Task ReplaceEnrollmentsAsync(int memberId, IReadOnlyList<int> lessonTypeIds);
 
     // [Armanio] Üye–oturum katılım kayıtları
-    IReadOnlyList<SessionBooking> GetBookingsForMember(int memberId);
-    IReadOnlyList<SessionBooking> GetBookingsForSession(int sessionId);
-    void AddBooking(SessionBooking booking);
-    void DeleteBooking(int sessionId, int memberId);
-    void SetAttendance(int sessionId, int memberId, bool? attended);              // [Armanio] yoklama
-    IReadOnlyList<SessionBooking> GetBookingsBetween(DateOnly from, DateOnly to); // [Armanio] doluluk raporu
+    Task<IReadOnlyList<SessionBooking>> GetBookingsForMemberAsync(int memberId);
+    Task<IReadOnlyList<SessionBooking>> GetBookingsForSessionAsync(int sessionId);
+    Task AddBookingAsync(SessionBooking booking);
+    Task DeleteBookingAsync(int sessionId, int memberId);
+    Task SetAttendanceAsync(int sessionId, int memberId, bool? attended);              // [Armanio] yoklama
+    Task<IReadOnlyList<SessionBooking>> GetBookingsBetweenAsync(DateOnly from, DateOnly to); // [Armanio] doluluk raporu
 
     // Aylık ödeme kayıtları
-    MembershipDue? GetDue(int memberId, string period);
-    void SaveDue(MembershipDue due);
-    int AddMissingDues(string period);
-    void DeleteDue(int memberId, string period);     // [Armanio]
-    IReadOnlyList<DueRecord> GetDues(string? period, int? memberId, bool? isPaid); // [Armanio]
+    Task<MembershipDue?> GetDueAsync(int memberId, string period);
+    Task SaveDueAsync(MembershipDue due);
+    Task<int> AddMissingDuesAsync(string period);
+    Task DeleteDueAsync(int memberId, string period);     // [Armanio]
+    Task<IReadOnlyList<DueRecord>> GetDuesAsync(string? period, int? memberId, bool? isPaid); // [Armanio]
 
     // Silinen üyelerin arşivlenmiş ödemeleri de tahsilata dahildir.
     // [Armanio] Rapor: toplamlar veritabanında hesaplanır, tüm satırlar servise taşınmaz.
-    CollectionTotals GetCollectionTotals(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods);
-    IReadOnlyList<DailyCollection> GetDailyCollections(DateOnly from, DateOnly to);
+    Task<CollectionTotals> GetCollectionTotalsAsync(DateOnly from, DateOnly to, IReadOnlyList<string> pendingPeriods);
+    Task<IReadOnlyList<DailyCollection>> GetDailyCollectionsAsync(DateOnly from, DateOnly to);
+
+    // [Armanio] Bekleme listesi (database/07_waitlist_overlap.sql). Tablo yoksa HasWaitlist false döner.
+    bool HasWaitlist { get; }
+    Task<IReadOnlyList<int>> GetWaitlistAsync(int sessionId);   // üye numaraları, sıraya giriş sırasıyla
+    Task AddToWaitlistAsync(int sessionId, int memberId);
+    Task RemoveFromWaitlistAsync(int sessionId, int memberId); // listede yoksa bir şey yapmaz
 }

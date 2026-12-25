@@ -11,12 +11,12 @@ namespace StudioManagement.Services;
 // session_bookings.attended sütunu (database/04_attendance.sql) kullanılır.
 public class InsightService(IStudioRepository repository, StudioClock clock)
 {
-    public OverdueDuesDto GetOverdueDues()
+    public async Task<OverdueDuesDto> GetOverdueDuesAsync()
     {
         var today = clock.Today;
         var current = Period(today);
         // "yyyy-MM" metin olarak karşılaştırılabilir: 2026-11 < 2026-12.
-        var items = repository.GetDues(null, null, false)
+        var items = (await repository.GetDuesAsync(null, null, false))
             // 0 TL'lik kayıt borç değildir.
             .Where(x => x.Amount > 0 && string.CompareOrdinal(x.Period, current) < 0)
             .Select(x => new OverdueDueDto(x.MemberId, x.MemberName, x.Period, x.Amount, MonthsBetween(x.Period, today)))
@@ -26,12 +26,12 @@ public class InsightService(IStudioRepository repository, StudioClock clock)
             items.Sum(x => x.Amount), items);
     }
 
-    public TrainerPayoutReportDto GetTrainerPayouts(string? period)
+    public async Task<TrainerPayoutReportDto> GetTrainerPayoutsAsync(string? period)
     {
         var (name, from, to) = Month(period);
         // Yalnızca bitmiş dersler hakediş doğurur; planlananlar ayrıca sayılır.
         var now = clock.Now;
-        var data = repository.GetPayoutData(from, to);
+        var data = await repository.GetPayoutDataAsync(from, to);
         var sessions = data.Sessions;
         var given = sessions.Where(x => x.HasEnded(now)).ToLookup(x => x.TrainerId);
         var history = data.Fees.ToLookup(x => x.TrainerId);
@@ -55,10 +55,10 @@ public class InsightService(IStudioRepository repository, StudioClock clock)
         return (fees.LastOrDefault(x => x.EffectiveFrom <= day) ?? fees.FirstOrDefault())?.HourlyFee ?? trainer.HourlyFee;
     }
 
-    public OccupancyReportDto GetOccupancy(string? period)
+    public async Task<OccupancyReportDto> GetOccupancyAsync(string? period)
     {
         var (name, from, to) = Month(period);
-        var data = repository.GetOccupancyData(from, to);
+        var data = await repository.GetOccupancyDataAsync(from, to);
         var (sessions, bookings) = (data.Sessions, data.Bookings);
         var perSession = bookings.GroupBy(x => x.SessionId).ToDictionary(g => g.Key, g => g.Count());
         UsageRowDto Row(int id, string rowName, IReadOnlyCollection<Session> items)
@@ -78,32 +78,32 @@ public class InsightService(IStudioRepository repository, StudioClock clock)
             bookings.Count(x => x.Attended == true), bookings.Count(x => x.Attended is not null), rooms, lessons);
     }
 
-    public AttendanceDto GetAttendance(int sessionId)
+    public async Task<AttendanceDto> GetAttendanceAsync(int sessionId)
     {
-        var session = repository.GetSession(sessionId) ?? throw new KeyNotFoundException("Oturum bulunamadı.");
+        var session = await repository.GetSessionAsync(sessionId) ?? throw new KeyNotFoundException("Oturum bulunamadı.");
         var byName = StringComparer.Create(new CultureInfo("tr-TR"), true);
-        var names = repository.GetMembers().ToDictionary(x => x.Id, x => x.Name);
-        var rows = repository.GetBookingsForSession(sessionId)
+        var names = (await repository.GetMembersAsync()).ToDictionary(x => x.Id, x => x.Name);
+        var rows = (await repository.GetBookingsForSessionAsync(sessionId))
             .Where(x => names.ContainsKey(x.MemberId))
             .Select(x => new AttendanceRowDto(x.MemberId, names[x.MemberId], x.Attended))
             .OrderBy(x => x.MemberName, byName).ToArray();
         var booked = rows.Select(x => x.MemberId).ToHashSet();
-        var candidates = repository.GetEnrolledMemberIds(session.LessonTypeId)
+        var candidates = (await repository.GetEnrolledMemberIdsAsync(session.LessonTypeId))
             .Where(id => !booked.Contains(id) && names.ContainsKey(id))
             .Select(id => new LookupDto(id, names[id])).OrderBy(x => x.Name, byName).ThenBy(x => x.Id).ToArray();
         return new AttendanceDto(sessionId, rows, candidates);
     }
 
-    public AttendanceDto SetAttendance(int sessionId, int memberId, AttendanceRequest request)
+    public async Task<AttendanceDto> SetAttendanceAsync(int sessionId, int memberId, AttendanceRequest request)
     {
-        var session = repository.GetSession(sessionId) ?? throw new KeyNotFoundException("Oturum bulunamadı.");
-        if (!repository.GetBookingsForSession(sessionId).Any(x => x.MemberId == memberId))
+        var session = await repository.GetSessionAsync(sessionId) ?? throw new KeyNotFoundException("Oturum bulunamadı.");
+        if (!(await repository.GetBookingsForSessionAsync(sessionId)).Any(x => x.MemberId == memberId))
             throw new KeyNotFoundException("Üye bu oturuma kayıtlı değil.");
         // Henüz başlamamış derse (bugün akşamki ders dahil) "geldi" yazılamaz.
         if (request.Attended == true && !session.HasStarted(clock.Now))
             throw new ValidationException("Ders başlamadan 'geldi' işaretlenemez.");
-        repository.SetAttendance(sessionId, memberId, request.Attended);
-        return GetAttendance(sessionId);
+        await repository.SetAttendanceAsync(sessionId, memberId, request.Attended);
+        return await GetAttendanceAsync(sessionId);
     }
 
     private (string Name, DateOnly From, DateOnly To) Month(string? period)

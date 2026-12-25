@@ -106,6 +106,7 @@ builder.Services.AddScoped<MemberLessonService>();
 builder.Services.AddScoped<MembershipFeeService>();
 builder.Services.AddScoped<ReportService>(); // [Armanio]
 builder.Services.AddScoped<InsightService>(); // [Armanio]
+builder.Services.AddScoped<WaitlistService>(); // [Armanio]
 
 var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddPolicy("React", policy =>
@@ -118,7 +119,7 @@ if (provider == "Postgres")
     {
         // Eksik şema veya ulaşılamayan DB, ilk öğrenci isteğini beklemeden anlaşılır hata verir.
         var repository = (PostgresStudioRepository)app.Services.GetRequiredService<IStudioRepository>();
-        repository.CheckConnection();
+        await repository.CheckConnectionAsync();
     }
     catch (Exception error) when (error is NpgsqlException or ArgumentException or TimeoutException)
     {

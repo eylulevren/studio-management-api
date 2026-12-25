@@ -83,6 +83,38 @@ async function contactsAndCapacity() {
   await expect('kayıtlıdan az kontenjan', 409, 'PUT', `rooms/updateRoom/${small.id}`, { name: small.name, capacity: 1 });
 }
 
+// [Armanio] Bekleme listesi: dolu derse sıraya yazılır, yer açılınca sıradaki üye derse alınır.
+async function waitingList() {
+  const room = await expect('tek kişilik salon', 201, 'POST', 'rooms/createRoom', { name: 'Bekleme Salonu', capacity: 1 });
+  const trainer = await expect('yeni eğitmen', 201, 'POST', 'trainers/createTrainer', { name: 'Bekleme Eğitmeni', hourlyFee: 100 });
+  const lesson = await expect('bekleme dersi', 201, 'POST', 'sessions/createSession', session(day(500), '10.00', 1, room.id, trainer.id));
+  const ids = [];
+  for (const name of ['Sıra Bir', 'Sıra İki', 'Sıra Üç', 'Sıra Dört']) {
+    const { id } = await expect('sıradaki üye', 201, 'POST', 'members/createMember', { name });
+    await expect('ders türü', 200, 'PUT', `members/updateMemberLessons/${id}`, { lessonTypeIds: [1] });
+    ids.push(id);
+  }
+  const [a, b, c, d] = ids;
+  const list = async () => (await send('GET', `waitlist/getWaitlist/${lesson.id}`)).data;
+  const inLesson = async () => (await send('GET', `insights/getAttendance/${lesson.id}`)).data.members.map((m) => m.memberId);
+  equal('liste açık', (await list()).enabled, true);
+  await expect('yer varken sıraya yazılmaz', 409, 'POST', `waitlist/createEntry/${lesson.id}`, { memberId: a });
+  await expect('derse katılım', 201, 'POST', `members/createMemberSession/${a}`, { sessionId: lesson.id });
+  for (const id of [b, c, d]) await expect('sıraya yazılır', 201, 'POST', `waitlist/createEntry/${lesson.id}`, { memberId: id });
+  await expect('ikinci kez yazılmaz', 409, 'POST', `waitlist/createEntry/${lesson.id}`, { memberId: b });
+  await expect('kayıtlı üye yazılmaz', 409, 'POST', `waitlist/createEntry/${lesson.id}`, { memberId: a });
+  await expect('olmayan oturum', 404, 'GET', 'waitlist/getWaitlist/99999');
+  equal('sıra korunur', (await list()).members.map((m) => m.memberId), [b, c, d]);
+  await expect('dersten çıkarma', 204, 'DELETE', `members/deleteMemberSession/${a}/${lesson.id}`);
+  equal('ilk sıradaki derse alınır', await inLesson(), [b]);
+  await expect('üye silme', 204, 'DELETE', `members/deleteMember/${b}`);
+  equal('silinince sıradaki alınır', await inLesson(), [c]);
+  await expect('kontenjan artışı', 200, 'PUT', `rooms/updateRoom/${room.id}`, { name: room.name, capacity: 2 });
+  equal('yer açılınca alınır', (await inLesson()).sort((x, y) => x - y), [c, d]);
+  equal('liste boşalır', (await list()).members.length, 0);
+  await expect('listede olmayan', 404, 'DELETE', `waitlist/deleteEntry/${lesson.id}/${d}`);
+}
+
 async function run() {
   equal('özet', (await send('GET', 'dashboard/getDashboardSummary')).data, { rooms: 4, members: 12, trainers: 5 });
 
@@ -179,6 +211,7 @@ async function run() {
   const race = await Promise.all(Array.from({ length: 12 }, () => send('POST', 'rooms/createRoom', { name: 'Eşzamanlı' })));
   equal('eşzamanlı istekte tek kayıt', race.filter((r) => r.status === 201).length, 1);
   await contactsAndCapacity();
+  await waitingList();
 }
 
 try {

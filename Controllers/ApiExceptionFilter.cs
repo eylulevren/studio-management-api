@@ -18,6 +18,7 @@ public class ApiExceptionFilter : IExceptionFilter
             ConflictException => StatusCodes.Status409Conflict,   // [Armanio] ör. oturumu olan salonu silmek
             PostgresException { SqlState: "23503" } => StatusCodes.Status409Conflict, // ilişkili kayıt varken silme
             PostgresException { SqlState: "23505" } => StatusCodes.Status409Conflict, // aynı kayıt iki kez
+            PostgresException { SqlState: "23P01" } => StatusCodes.Status409Conflict, // saati kesişen ders (07 SQL)
             PostgresException { SqlState: "23514" } => StatusCodes.Status400BadRequest, // veritabanı CHECK kuralı
             NpgsqlException => StatusCodes.Status503ServiceUnavailable,
             _ => 0
@@ -32,6 +33,7 @@ public class ApiExceptionFilter : IExceptionFilter
             {
                 503 => "Backend veritabanı bağlantısını ve şemasını kontrol edin.",
                 400 when context.Exception is PostgresException => "Gönderilen değer veritabanı kurallarına uymuyor.",
+                409 when context.Exception is PostgresException { SqlState: "23P01" } => "Salon veya eğitmen bu saatte dolu.",
                 409 when context.Exception is PostgresException => "Bu kayda bağlı başka kayıtlar var veya kayıt zaten mevcut.",
                 _ => context.Exception.Message
             }

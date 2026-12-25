@@ -63,3 +63,14 @@ public record CopyWeekDto(
     int MemberCount,
     int SkippedMemberCount,
     IReadOnlyList<SkippedSessionDto> Skipped);
+
+// [Armanio] Bekleme listesi. Enabled false ise veritabanında 07 SQL'i çalıştırılmamıştır.
+// Full: salonun kontenjanı dolu; yalnızca dolu ve başlamamış derse sıraya üye yazılır.
+public record WaitlistDto(int SessionId, bool Enabled, bool Full, int? Capacity, int BookedCount,
+    IReadOnlyList<WaitlistRowDto> Members, IReadOnlyList<LookupDto> Candidates);
+public record WaitlistRowDto(int Position, int MemberId, string MemberName);
+public class WaitlistRequest
+{
+    [Range(1, int.MaxValue, ErrorMessage = "Geçerli bir üye seçin.")]
+    public int MemberId { get; set; }
+}

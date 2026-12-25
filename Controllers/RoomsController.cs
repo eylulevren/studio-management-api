@@ -12,24 +12,24 @@ public class RoomsController(RoomService service) : ControllerBase
     [HttpGet("getRooms")]
     [EndpointSummary("Salonları listeler")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult<IReadOnlyList<RoomDto>> GetRooms()
+    public async Task<ActionResult<IReadOnlyList<RoomDto>>> GetRooms()
     {
-        return Ok(service.GetRooms());
+        return Ok(await service.GetRoomsAsync());
     }
 
     [HttpGet("getRoomById/{id:int}")]
     [EndpointSummary("Tek salonu getirir")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<RoomDto> GetById(int id) => Ok(service.GetById(id));
+    public async Task<ActionResult<RoomDto>> GetById(int id) => Ok(await service.GetByIdAsync(id));
 
     [HttpPost("createRoom")]
     [EndpointSummary("Yeni salon ekler")]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<RoomDto> Create(RoomRequest request)
+    public async Task<ActionResult<RoomDto>> Create(RoomRequest request)
     {
-        var room = service.Create(request);
+        var room = await service.CreateAsync(request);
         return CreatedAtAction(nameof(GetById), new { id = room.Id }, room);
     }
 
@@ -39,7 +39,7 @@ public class RoomsController(RoomService service) : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public ActionResult<RoomDto> Update(int id, RoomRequest request) => Ok(service.Update(id, request));
+    public async Task<ActionResult<RoomDto>> Update(int id, RoomRequest request) => Ok(await service.UpdateAsync(id, request));
 
     // Salonda oturum varsa servis 409 Conflict döndürür ve oturumları taşımayı söyler.
     [HttpDelete("deleteRoom/{id:int}")]
@@ -47,9 +47,9 @@ public class RoomsController(RoomService service) : ControllerBase
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public IActionResult Delete(int id)
+    public async Task<IActionResult> Delete(int id)
     {
-        service.Delete(id);
+        await service.DeleteAsync(id);
         return NoContent();
     }
 }
