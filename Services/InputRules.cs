@@ -34,14 +34,17 @@ public static class InputRules
         || c is '\u115F' or '\u1160' or '\u3164' or '\uFFA0' or '\u2800';
 
     // [Armanio] Telefon: rakam, boşluk, parantez, tire ve başta + olabilir;
-    // yurt içi 10-11 rakam, + ile başlayan uluslararası numara 10-13 rakam içermelidir.
+    // yurt içi numara 0 ile başlayan 11 rakam, + ile başlayan uluslararası numara 10-13 rakam içermelidir.
     public static string? Phone(string? value)
     {
         var trimmed = (value ?? "").Trim();
         if (trimmed.Length == 0) return null;
         var digits = trimmed.Count(char.IsAsciiDigit);
-        if (trimmed.Length > 25 || digits < 10 || digits > (trimmed.StartsWith('+') ? 13 : 11) || !Regex.IsMatch(trimmed, @"^\+?[0-9 ()-]+$"))
-            throw new ValidationException("Telefon 10-11 rakam olmalıdır; örnek: 0532 000 00 00.");
+        var valid = trimmed.StartsWith('+')
+            ? digits is >= 10 and <= 13
+            : digits == 11 && trimmed.FirstOrDefault(char.IsAsciiDigit) == '0';
+        if (trimmed.Length > 25 || !valid || !Regex.IsMatch(trimmed, @"^\+?[0-9 ()-]+$"))
+            throw new ValidationException("Telefon 0 ile başlayan 11 rakam olmalıdır; örnek: 0532 000 00 00.");
         return trimmed;
     }
 
